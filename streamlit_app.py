@@ -271,4 +271,39 @@ if 'saas_initialized' not in st.session_state:
                 {"id": "C001", "name": "عميل معاينة 1", "acc_code": "1103001", "phone": "0501112233", "total_debt": 60000.0, "paid": 10000.0, "remaining": 50000.0, "commission_rate": 10.0, "due_date": str(date.today() + timedelta(days=2)), "status": "نشط"}
             ],
             "employees": [
-                {"id": "EMP01", "name
+                {"id": "EMP01", "name": "موظف معاينة", "email": "emp@sadad.sa", "password": "123", "role": "مسؤول تحصيل", "comm_type": "مبلغ مقطوع", "comm_val": 1.0, "comm_pct": 0.0, "total_earned_comm": 0.0}
+            ],
+            "non_employees": [
+                {"name": "وسيط خارجي (غير موظف)", "phone": "0552223344", "fixed_comm": 1.0}
+            ],
+            "commissions": [],
+            "partners": [
+                {"name": "شريك أول", "phone": "0503334455", "acc_code": "3101001", "share_pct": 50.0, "capital": 105000.0, "withdrawn": 0.0},
+                {"name": "شريك ثاني", "phone": "0504445566", "acc_code": "3101001", "share_pct": 50.0, "capital": 105000.0, "withdrawn": 0.0}
+            ],
+            "vouchers": [
+                {"id": "REC-001", "date": str(date.today()), "type": "سند قبض", "client": "عميل معاينة 1", "amount": 10000.0, "payment_method": "البنك", "bank_acc": "1102001", "employee": "موظف معاينة", "partner_exp": "", "emp_comm": 1.0, "total_deal_comm": 5.0, "rem_for_partners": 4.0, "net_to_partners": 9999.0, "notes": "دفعة معاينة مع عمولة 1 ر.س من 5 ر.س", "posted": True}
+            ],
+            "journal": []
+        }
+    }
+    rebuild_tenant_accounting(st.session_state.tenants["preview_demo"])
+
+if st.session_state.current_tenant is None:
+    st.markdown("""
+    <div class="saas-header">
+        <h1>منصة سداد السحابية المتكاملة 💼</h1>
+        <p style="font-size: 18px;">نظام سداد الديون والمحاسبة متعدد المكاتب والشركات - الإصدار الاحترافي (بأسلوب سماك المحاسبي)</p>
+    </div>
+    """, unsafe_allow_html=True)
+
+    tab_login, tab_buyers_ctrl, tab_register, tab_pricing = st.tabs([
+        "🔐 تسجيل دخول المكاتب والموظفين",
+        "🎛️ إعدادات المشترين والنسخة التجريبية",
+        "✨ تسجيل مشتري / مكتب جديد",
+        "💳 باقات الاشتراك"
+    ])
+
+    with tab_login:
+        col_l, _ = st.columns([1, 1])
+        with col_
