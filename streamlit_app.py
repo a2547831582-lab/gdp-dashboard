@@ -198,13 +198,15 @@ if st.session_state.tid is None:
     with t2:
         c_tr1, c_tr2 = st.columns(2)
         with c_tr1:
-            st.markdown(
-                '<div class="card">'
-                '<h3>🎓 نسخة البرنامج المعد'<h3>🎓 نسخة البرنامج المعدة للتدريب</h3>'
-                '<p>بيانات جاهزة للتعلم وتدريب العملاء دون التأثير على مكتب ضمان السداد.</p>'
-                '</div>',
-                unsafe_allow_html=True,
-            )
+    st.markdown(
+        """
+        <div class="card">
+            <h3>نسخة البرنامج المعدة للتدريب 🎓</h3>
+            <p>بيانات جاهزة للتدريب والعملاء دون التأثير على مكتب ضمان السداد.</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
             if st.button("دخول نسخة التدريب"):
                 st.session_state.tid, st.session_state.role, st.session_state.user = "comp_101", "إدارة", "متدرب / عميل"
                 st.rerun()
