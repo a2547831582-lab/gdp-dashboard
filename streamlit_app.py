@@ -1,151 +1,101 @@
 import streamlit as st
 import pandas as pd
-import math
-from pathlib import Path
+from datetime import datetime, timedelta
+import hashlib
 
-# Set the title and favicon that appear in the Browser's tab bar.
 st.set_page_config(
-    page_title='GDP dashboard',
-    page_icon=':earth_americas:', # This is an emoji shortcode. Could be a URL too.
+    page_title="منصة سداد السحابية - نظام إدارة الديون والمحاسبة المتكامل",
+    page_icon="💼",
+    layout="wide",
+    initial_sidebar_state="expanded"
 )
 
-# -----------------------------------------------------------------------------
-# Declare some useful functions.
+st.markdown("""
+    <style>
+    @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;600;700&display=swap');
+    html, body, [data-testid="stSidebar"], .stMarkdown, .stSelectbox, .stButton, div, span, label, input {
+        font-family: 'Cairo', sans-serif !important;
+        direction: RTL !important;
+        text-align: right !important;
+    }
+    .saas-header {
+        background: linear-gradient(135deg, #1e3a8a, #0f172a);
+        color: white;
+        padding: 30px;
+        border-radius: 15px;
+        margin-bottom: 25px;
+        text-align: center !important;
+        box-shadow: 0 4px 15px rgba(30, 58, 138, 0.2);
+    }
+    .metric-card {
+        background-color: #ffffff;
+        border-radius: 12px;
+        padding: 18px;
+        box-shadow: 0 4px 6px rgba(0,0,0,0.04);
+        border-right: 6px solid #1e3a8a;
+        margin-bottom: 12px;
+    }
+    .plan-card {
+        background-color: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        padding: 20px;
+        text-align: center;
+        box-shadow: 0 4px 6px rgba(0,0,0,0.02);
+    }
+    .eligibility-box {
+        padding: 20px;
+        border-radius: 10px;
+        margin-bottom: 15px;
+        font-weight: bold;
+    }
+    .receipt-box {
+        background-color: #fff;
+        border: 2px dashed #1e3a8a;
+        border-radius: 12px;
+        padding: 25px;
+        margin-top: 15px;
+        box-shadow: 0 4px 10px rgba(0,0,0,0.05);
+    }
+    .stButton>button {
+        width: 100%;
+        font-family: 'Cairo', sans-serif;
+        font-weight: bold;
+        border-radius: 8px;
+    }
+    </style>
+    """, unsafe_allow_html=True)
 
-@st.cache_data
-def get_gdp_data():
-    """Grab GDP data from a CSV file.
+if 'saas_initialized' not in st.session_state:
+    st.session_state.saas_initialized = True
+    st.session_state.current_tenant = None
+    st.session_state.user_role = None
+    st.session_state.logged_user_name = None
 
-    This uses caching to avoid having to read the file every time. If we were
-    reading from an HTTP endpoint instead of a file, it's a good idea to set
-    a maximum age to the cache with the TTL argument: @st.cache_data(ttl='1d')
-    """
-
-    # Instead of a CSV on disk, you could read from an HTTP endpoint here too.
-    DATA_FILENAME = Path(__file__).parent/'data/gdp_data.csv'
-    raw_gdp_df = pd.read_csv(DATA_FILENAME)
-
-    MIN_YEAR = 1960
-    MAX_YEAR = 2022
-
-    # The data above has columns like:
-    # - Country Name
-    # - Country Code
-    # - [Stuff I don't care about]
-    # - GDP for 1960
-    # - GDP for 1961
-    # - GDP for 1962
-    # - ...
-    # - GDP for 2022
-    #
-    # ...but I want this instead:
-    # - Country Name
-    # - Country Code
-    # - Year
-    # - GDP
-    #
-    # So let's pivot all those year-columns into two: Year and GDP
-    gdp_df = raw_gdp_df.melt(
-        ['Country Code'],
-        [str(x) for x in range(MIN_YEAR, MAX_YEAR + 1)],
-        'Year',
-        'GDP',
-    )
-
-    # Convert years from string to integers
-    gdp_df['Year'] = pd.to_numeric(gdp_df['Year'])
-
-    return gdp_df
-
-gdp_df = get_gdp_data()
-
-# -----------------------------------------------------------------------------
-# Draw the actual page
-
-# Set the title that appears at the top of the page.
-'''
-# :earth_americas: GDP dashboard
-
-Browse GDP data from the [World Bank Open Data](https://data.worldbank.org/) website. As you'll
-notice, the data only goes to 2022 right now, and datapoints for certain years are often missing.
-But it's otherwise a great (and did I mention _free_?) source of data.
-'''
-
-# Add some spacing
-''
-''
-
-min_value = gdp_df['Year'].min()
-max_value = gdp_df['Year'].max()
-
-from_year, to_year = st.slider(
-    'Which years are you interested in?',
-    min_value=min_value,
-    max_value=max_value,
-    value=[min_value, max_value])
-
-countries = gdp_df['Country Code'].unique()
-
-if not len(countries):
-    st.warning("Select at least one country")
-
-selected_countries = st.multiselect(
-    'Which countries would you like to view?',
-    countries,
-    ['DEU', 'FRA', 'GBR', 'BRA', 'MEX', 'JPN'])
-
-''
-''
-''
-
-# Filter the data
-filtered_gdp_df = gdp_df[
-    (gdp_df['Country Code'].isin(selected_countries))
-    & (gdp_df['Year'] <= to_year)
-    & (from_year <= gdp_df['Year'])
-]
-
-st.header('GDP over time', divider='gray')
-
-''
-
-st.line_chart(
-    filtered_gdp_df,
-    x='Year',
-    y='GDP',
-    color='Country Code',
-)
-
-''
-''
-
-
-first_year = gdp_df[gdp_df['Year'] == from_year]
-last_year = gdp_df[gdp_df['Year'] == to_year]
-
-st.header(f'GDP in {to_year}', divider='gray')
-
-''
-
-cols = st.columns(4)
-
-for i, country in enumerate(selected_countries):
-    col = cols[i % len(cols)]
-
-    with col:
-        first_gdp = first_year[first_year['Country Code'] == country]['GDP'].iat[0] / 1000000000
-        last_gdp = last_year[last_year['Country Code'] == country]['GDP'].iat[0] / 1000000000
-
-        if math.isnan(first_gdp):
-            growth = 'n/a'
-            delta_color = 'off'
-        else:
-            growth = f'{last_gdp / first_gdp:,.2f}x'
-            delta_color = 'normal'
-
-        st.metric(
-            label=f'{country} GDP',
-            value=f'{last_gdp:,.0f}B',
-            delta=growth,
-            delta_color=delta_color
-        )
+    st.session_state.tenants = {
+        "comp_101": {
+            "name": "مؤسسة سداد الرياض لخدمات التحصيل",
+            "logo": "https://cdn-icons-png.flaticon.com/512/2830/2830284.png",
+            "admin_email": "admin@sadad-riyadh.com",
+            "password_hash": hashlib.sha256("123456".encode()).hexdigest(),
+            "plan": "الباقة المتقدمة",
+            "expiry_date": "2027-12-31",
+            "currency": "ر.س",
+            "chart": {
+                "1101001": {"name": "صندوق النقدية الرئيسي", "type": "أصول متداولة", "balance_type": "مدين", "balance": 45000.0},
+                "1102001": {"name": "مصرف الراجحي - البنك", "type": "أصول متداولة", "balance_type": "مدين", "balance": 350000.0},
+                "1102002": {"name": "حساب الشبكة (مدى)", "type": "أصول متداولة", "balance_type": "مدين", "balance": 125000.0},
+                "1103001": {"name": "ذمم العملاء - شركة الفهد للتجارة", "type": "أصول متداولة", "balance_type": "مدين", "balance": 120000.0},
+                "1103002": {"name": "ذمم العملاء - مؤسسة الرياض للمقاولات", "type": "أصول متداولة", "balance_type": "مدين", "balance": 230000.0},
+                "1103003": {"name": "ذمم العملاء - العميل محمد بن علي", "type": "أصول متداولة", "balance_type": "مدين", "balance": 95000.0},
+                "2101001": {"name": "ذمم الدائنين - مكاتب السداد الشريكة", "type": "التزامات متداولة", "balance_type": "دائن", "balance": 15000.0},
+                "2102001": {"name": "مستحقات عمولات الموظفين", "type": "التزامات متداولة", "balance_type": "دائن", "balance": 680.0},
+                "3101001": {"name": "رأس مال الشريك (أحمد خالد)", "type": "حقوق ملكية", "balance_type": "دائن", "balance": 500000.0},
+                "3101002": {"name": "رأس مال الشريك (سلطان العتيبي)", "type": "حقوق ملكية", "balance_type": "دائن", "balance": 400000.0},
+                "3102001": {"name": "أرباح موزعة ومسحوبات الشركاء", "type": "حقوق ملكية", "balance_type": "دائن", "balance": 0.0},
+                "4101001": {"name": "إيرادات عمولات سداد الديون", "type": "إيرادات", "balance_type": "دائن", "balance": 140000.0},
+                "5101001": {"name": "مصروفات عمولات تحصيل الموظفين", "type": "مصروفات", "balance_type": "مدين", "balance": 680.0},
+                "5101002": {"name": "مصروفات إدارية وتشغيلية", "type": "مصروفات", "balance_type": "مدين", "balance": 8500.0},
+            },
+            "clients": [
+                {"id": "C001", "name": "شركة الفهد للتجارة", "acc_code": "1103001", "phone": "0501234567", "total_debt": 250000.0, "paid": 130000.0, "remaining": 120000.0, "
