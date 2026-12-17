@@ -100,7 +100,20 @@ def make_tenant(name, email, pwd, plan, days, purpose, mode, is_demo=False):
             {"name": "سلطان العتيبي", "box_acc": "1101003", "share_pct": 40.0, "withdrawn": 10000.0, "paid_exp": 1500.0},
         ],
         "vouchers": [
-            {"id": "REC-"vouchers": [
+           "vouchers": [
+            {
+                "id": "REC-001",
+                "date": "2026-01-10",
+                "type": "سند قبض",
+                "party": "شركة الفهد",
+                "amount": 5000.0,
+                "acc": "1101001",
+                "emp": "أحمد منصور",
+                "comm": 250.0,
+                "partner": "أحمد خالد",
+                "notes": "قسط محصل",
+            }
+        ] if is_demo else [],
             {
                 "id": "REC-001",
                 "date": "2026-01-10",
