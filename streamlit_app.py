@@ -1,8 +1,11 @@
 import streamlit as st
 import pandas as pd
-from datetime import datetime, timedelta
+from datetime import datetime, date
 import hashlib
 
+# ==========================================
+# إعدادات الصفحة والتصميم (نفس الهوية البصرية)
+# ==========================================
 st.set_page_config(
     page_title="منصة سداد السحابية - نظام إدارة الديون والمحاسبة المتكامل",
     page_icon="💼",
@@ -12,621 +15,671 @@ st.set_page_config(
 
 st.markdown("""
     <style>
-    @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;600;700&display=swap');
-    html, body, [data-testid="stSidebar"], .stMarkdown, .stSelectbox, .stButton, div, span, label, input {
-        font-family: 'Cairo', sans-serif !important;
-        direction: RTL !important;
-        text-align: right !important;
-    }
-    .saas-header {
-        background: linear-gradient(135deg, #1e3a8a, #0f172a);
-        color: white;
-        padding: 30px;
-        border-radius: 15px;
-        margin-bottom: 25px;
-        text-align: center !important;
-        box-shadow: 0 4px 15px rgba(30, 58, 138, 0.2);
-    }
-    .metric-card {
-        background-color: #ffffff;
-        border-radius: 12px;
-        padding: 18px;
-        box-shadow: 0 4px 6px rgba(0,0,0,0.04);
-        border-right: 6px solid #1e3a8a;
-        margin-bottom: 12px;
-    }
-    .plan-card {
-        background-color: #f8fafc;
-        border: 1px solid #e2e8f0;
-        border-radius: 12px;
-        padding: 20px;
-        text-align: center;
-        box-shadow: 0 4px 6px rgba(0,0,0,0.02);
-    }
-    .eligibility-box {
-        padding: 20px;
-        border-radius: 10px;
-        margin-bottom: 15px;
-        font-weight: bold;
-    }
-    .receipt-box {
-        background-color: #fff;
-        border: 2px dashed #1e3a8a;
-        border-radius: 12px;
-        padding: 25px;
-        margin-top: 15px;
-        box-shadow: 0 4px 10px rgba(0,0,0,0.05);
-    }
-    .stButton>button {
-        width: 100%;
-        font-family: 'Cairo', sans-serif;
-        font-weight: bold;
-        border-radius: 8px;
-    }
-    </style>
-    """, unsafe_allow_html=True)
-
-if 'saas_initialized' not in st.session_state:
-    st.session_state.saas_initialized = True
-    st.session_state.current_tenant = None
-    st.session_state.user_role = None
-    st.session_state.logged_user_name = None
-
-    st.session_state.tenants = {
-        "comp_101": {
-            "name": "مؤسسة سداد الرياض لخدمات التحصيل",
-            "logo": "https://cdn-icons-png.flaticon.com/512/2830/2830284.png",
-            "admin_email": "admin@sadad-riyadh.com",
-            "password_hash": hashlib.sha256("123456".encode()).hexdigest(),
-            "plan": "الباقة المتقدمة",
-            "expiry_date": "2027-12-31",
-            "currency": "ر.س",
-            "chart": {
-                "1101001": {"name": "صندوق النقدية الرئيسي", "type": "أصول متداولة", "balance_type": "مدين", "balance": 45000.0},
-                "1102001": {"name": "مصرف الراجحي - البنك", "type": "أصول متداولة", "balance_type": "مدين", "balance": 350000.0},
-                "1102002": {"name": "حساب الشبكة (مدى)", "type": "أصول متداولة", "balance_type": "مدين", "balance": 125000.0},
-                "1103001": {"name": "ذمم العملاء - شركة الفهد للتجارة", "type": "أصول متداولة", "balance_type": "مدين", "balance": 120000.0},
-                "1103002": {"name": "ذمم العملاء - مؤسسة الرياض للمقاولات", "type": "أصول متداولة", "balance_type": "مدين", "balance": 230000.0},
-                "1103003": {"name": "ذمم العملاء - العميل محمد بن علي", "type": "أصول متداولة", "balance_type": "مدين", "balance": 95000.0},
-                "2101001": {"name": "ذمم الدائنين - مكاتب السداد الشريكة", "type": "التزامات متداولة", "balance_type": "دائن", "balance": 15000.0},
-                "2102001": {"name": "مستحقات عمولات الموظفين", "type": "التزامات متداولة", "balance_type": "دائن", "balance": 680.0},
-                "3101001": {"name": "رأس مال الشريك (أحمد خالد)", "type": "حقوق ملكية", "balance_type": "دائن", "balance": 500000.0},
-                "3101002": {"name": "رأس مال الشريك (سلطان العتيبي)", "type": "حقوق ملكية", "balance_type": "دائن", "balance": 400000.0},
-                "3102001": {"name": "أرباح موزعة ومسحوبات الشركاء", "type": "حقوق ملكية", "balance_type": "دائن", "balance": 0.0},
-                "4101001": {"name": "إيرادات عمولات سداد الديون", "type": "إيرادات", "balance_type": "دائن", "balance": 140000.0},
-                "5101001": {"name": "مصروفات عمولات تحصيل الموظفين", "type": "مصروفات", "balance_type": "مدين", "balance": 680.0},
-                "5101002": {"name": "مصروفات إدارية وتشغيلية", "type": "مصروفات", "balance_type": "مدين", "balance": 8500.0},
-            },
-            "clients": [
-                {"id": "C001", "name": "شركة الفهد للتجارة", "acc_code": "1103001", "phone": "0501234567", "total_debt": 250000.0, "paid": 130000.0, "remaining": 120000.0, "commission_rate": 10.0, "status": "نشط"},
-                {"id": "C002", "name": "مؤسسة الرياض للمقاولات", "acc_code": "1103002", "phone": "0559876543", "total_debt": 400000.0, "paid": 170000.0, "remaining": 230000.0, "commission_rate": 8.0, "status": "تحت الجدولة"},
-                {"id": "C003", "name": "العميل محمد بن علي", "acc_code": "1103003", "phone": "0543210987", "total_debt": 150000.0, "paid": 55000.0, "remaining": 95000.0, "commission_rate": 12.0, "status": "متعثر"},
-            ],
-            "employees": [
-                {"id": "EMP01", "name": "أحمد منصور", "email": "ahmed@sadad.com", "password": "123", "role": "مسؤول تحصيل", "comm_type": "مبلغ مقطوع", "comm_val": 1.0, "total_earned_comm": 150.0},
-                {"id": "EMP02", "name": "خالد العتيبي", "email": "khaled@sadad.com", "password": "123", "role": "مسؤول تحصيل", "comm_type": "نسبة مئوية", "comm_val": 5.0, "total_earned_comm": 320.0},
-                {"id": "EMP03", "name": "سارة القحطاني", "email": "sara@sadad.com", "password": "123", "role": "محاسب تحصيل", "comm_type": "مبلغ + نسبة", "comm_val": 2.0, "comm_pct": 3.0, "total_earned_comm": 210.0}
-            ],
-            "partners": [
-                {"name": "أحمد خالد", "acc_code": "3101001", "share_pct": 60.0, "withdrawn": 15000.0},
-                {"name": "سلطان العتيبي", "acc_code": "3101002", "share_pct": 40.0, "withdrawn": 10000.0}
-            ],
-            "vouchers": [
-                {"id": "REC-001", "date": "2024-01-10", "type": "سند قبض", "client": "شركة الفهد للتجارة", "amount": 5000.0, "payment_method": "الصندوق", "bank_acc": "1101001", "employee": "أحمد منصور", "emp_comm": 1.0, "net_to_partners": 4999.0, "notes": "قسط يناير المحصل نقداً", "posted": True},
-                {"id": "REC-002", "date": "2024-01-12", "type": "سند قبض", "client": "مؤسسة الرياض للمقاولات", "amount": 10000.0, "payment_method": "البنك", "bank_acc": "1102001", "employee": "خالد العتيبي", "emp_comm": 500.0, "net_to_partners": 9500.0, "notes": "حوالة مصرف الراجحي", "posted": True},
-                {"id": "REC-003", "date": "2024-01-14", "type": "سند قبض", "client": "العميل محمد بن علي", "amount": 3000.0, "payment_method": "الشبكة", "bank_acc": "1102002", "employee": "سارة القحطاني", "emp_comm": 92.0, "net_to_partners": 2908.0, "notes": "دفع عبر جهاز مدى", "posted": True},
-            ],
-            "journal": [
-                {"entry_id": 1, "date": "2024-01-10", "voucher_id": "REC-001", "acc_code": "1101001", "acc_name": "صندوق النقدية الرئيسي", "debit": 5000.0, "credit": 0.0, "notes": "قبض دفعة - شركة الفهد (موظف: أحمد منصور)"},
-                {"entry_id": 1, "date": "2024-01-10", "voucher_id": "REC-001", "acc_code": "1103001", "acc_name": "ذمم العملاء - شركة الفهد للتجارة", "debit": 0.0, "credit": 5000.0, "notes": "قبض دفعة - شركة الفهد"},
-                {"entry_id": 1, "date": "2024-01-10", "voucher_id": "REC-001", "acc_code": "5101001", "acc_name": "مصروفات عمولات تحصيل الموظفين", "debit": 1.0, "credit": 0.0, "notes": "عمولة تحصيل موظف: أحمد منصور"},
-                {"entry_id": 1, "date": "2024-01-10", "voucher_id": "REC-001", "acc_code": "2102001", "acc_name": "مستحقات عمولات الموظفين", "debit": 0.0, "credit": 1.0, "notes": "استحقاق عمولة الموظف أحمد منصور"},
-                {"entry_id": 2, "date": "2024-01-12", "voucher_id": "REC-002", "acc_code": "1102001", "acc_name": "مصرف الراجحي - البنك", "debit": 10000.0, "credit": 0.0, "notes": "قسط - مؤسسة الرياض (موظف: خالد العتيبي)"},
-                {"entry_id": 2, "date": "2024-01-12", "voucher_id": "REC-002", "acc_code": "1103002", "acc_name": "ذمم العملاء - مؤسسة الرياض للمقاولات", "debit": 0.0, "credit": 10000.0, "notes": "قسط - مؤسسة الرياض"},
-                {"entry_id": 2, "date": "2024-01-12", "voucher_id": "REC-002", "acc_code": "5101001", "acc_name": "مصروفات عمولات تحصيل الموظفين", "debit": 500.0, "credit": 0.0, "notes": "عمولة تحصيل موظف: خالد العتيبي"},
-                {"entry_id": 2, "date": "2024-01-12", "voucher_id": "REC-002", "acc_code": "2102001", "acc_name": "مستحقات عمولات الموظفين", "debit": 0.0, "credit": 500.0, "notes": "استحقاق عمولة الموظف خالد العتيبي"},
-            ]
+        @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;600;700&display=swap');
+        html, body, [data-testid="stSidebar"], .stMarkdown, .stSelectbox, .stButton, div, span, label, input, textarea {
+            font-family: 'Cairo', sans-serif !important;
+            direction: RTL !important;
+            text-align: right !important;
         }
-    }
+        .saas-header {
+            background: linear-gradient(135deg, #1e3a8a, #0f172a);
+            color: white;
+            padding: 30px;
+            border-radius: 15px;
+            margin-bottom: 25px;
+            text-align: center !important;
+            box-shadow: 0 4px 15px rgba(30, 58, 138, 0.2);
+        }
+        .saas-header h1, .saas-header p {
+            text-align: center !important;
+            color: white !important;
+        }
+        .metric-card {
+            background-color: #ffffff;
+            border-radius: 12px;
+            padding: 18px;
+            border: 1px solid #e2e8f0;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.04);
+            text-align: center !important;
+            margin-bottom: 15px;
+        }
+        .metric-card h3 {
+            color: #64748b;
+            font-size: 14px;
+            margin-bottom: 8px;
+            text-align: center !important;
+        }
+        .metric-card h2 {
+            color: #1e3a8a;
+            font-size: 24px;
+            font-weight: 700;
+            margin: 0;
+            text-align: center !important;
+        }
+        .pricing-card {
+            background-color: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 15px;
+            padding: 25px;
+            text-align: center !important;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.03);
+            height: 100%;
+        }
+        .pricing-card-featured {
+            background-color: #ffffff;
+            border: 2px solid #1e3a8a;
+            border-radius: 15px;
+            padding: 25px;
+            text-align: center !important;
+            box-shadow: 0 8px 20px rgba(30, 58, 138, 0.12);
+            height: 100%;
+        }
+        .badge {
+            background-color: #1e3a8a;
+            color: white;
+            padding: 4px 12px;
+            border-radius: 20px;
+            font-size: 12px;
+            display: inline-block;
+            margin-bottom: 10px;
+        }
+        .price {
+            color: #1e3a8a;
+            font-size: 32px;
+            font-weight: 700;
+            text-align: center !important;
+        }
+        .stDataFrame, [data-testid="stDataEditor"] {
+            direction: RTL !important;
+        }
+    </style>
+""", unsafe_allow_html=True)
 
-if st.session_state.current_tenant is None:
+# ==========================================
+# دوال مساعدة
+# ==========================================
+def hash_password(password: str) -> str:
+    return hashlib.sha256(password.encode()).hexdigest()
+
+def init_office_data():
+    """تهيئة قاعدة البيانات الافتراضية لمكتب ضمان السداد"""
+    if "offices" not in st.session_state:
+        st.session_state.offices = {
+            "daman@sadad.sa": {
+                "office_name": "مكتب ضمان السداد لتحصيل وسداد الديون",
+                "password": hash_password("123456"),
+                "plan": "الباقة المتقدمة",
+                "owner": "المدير العام"
+            }
+        }
+
+    # شجرة الحسابات (بأسلوب سماك المحاسبي)
+    if "coa" not in st.session_state:
+        st.session_state.coa = pd.DataFrame([
+            {"رقم الحساب": "1101", "اسم الحساب": "الصندوق الرئيسي", "التصنيف": "الأصول", "الرصيد الافتتاحي": 50000.0},
+            {"رقم الحساب": "1102", "اسم الحساب": "البنك الأهلي - جاري", "التصنيف": "الأصول", "الرصيد الافتتاحي": 150000.0},
+            {"رقم الحساب": "1201", "اسم الحساب": "العملاء (ذمم مدينة / سداد)", "التصنيف": "الأصول", "الرصيد الافتتاحي": 80000.0},
+            {"رقم الحساب": "2101", "اسم الحساب": "الموردون والجهات الممولة", "التصنيف": "الخصوم", "الرصيد الافتتاحي": 20000.0},
+            {"رقم الحساب": "2102", "اسم الحساب": "ذمم الشركاء الدائنة", "التصنيف": "الخصوم", "الرصيد الافتتاحي": 0.0},
+            {"رقم الحساب": "3101", "اسم الحساب": "رأس المال", "التصنيف": "حقوق الملكية", "الرصيد الافتتاحي": 260000.0},
+            {"رقم الحساب": "4101", "اسم الحساب": "إيرادات عمولات السداد والتمويل", "التصنيف": "الإيرادات", "الرصيد الافتتاحي": 0.0},
+            {"رقم الحساب": "4102", "اسم الحساب": "إيرادات أتعاب استشارات وفحص ائتماني", "التصنيف": "الإيرادات", "الرصيد الافتتاحي": 0.0},
+            {"رقم الحساب": "5101", "اسم الحساب": "مصروفات إيجار ومرافق", "التصنيف": "المصروفات", "الرصيد الافتتاحي": 0.0},
+            {"رقم الحساب": "5102", "اسم الحساب": "رواتب وعمولات الموظفين", "التصنيف": "المصروفات", "الرصيد الافتتاحي": 0.0},
+            {"رقم الحساب": "5103", "اسم الحساب": "مصروفات تسويق وإعلانات", "التصنيف": "المصروفات", "الرصيد الافتتاحي": 0.0},
+        ])
+
+    # العملاء
+    if "clients" not in st.session_state:
+        st.session_state.clients = pd.DataFrame([
+            {
+                "رقم العميل": "C-101", "اسم العميل": "محمد العتيبي", "رقم الجوال": "0501234567",
+                "جهة العمل": "القطاع الحكومي", "البنك الحالي": "الراجحي", "الراتب الصافي": 14000.0,
+                "الالتزامات الشهرية": 3500.0, "مبلغ المديونية للسداد": 65000.0, "الحالة": "قيد التنفيذ"
+            },
+            {
+                "رقم العميل": "C-102", "اسم العميل": "خالد الشمري", "رقم الجوال": "0559876543",
+                "جهة العمل": "قطاع خاص معتمد", "البنك الحالي": "الأهلي", "الراتب الصافي": 11000.0,
+                "الالتزامات الشهرية": 4200.0, "مبلغ المديونية للسداد": 45000.0, "الحالة": "تم السداد"
+            }
+        ])
+
+    # السندات (قبض وصرف)
+    if "vouchers" not in st.session_state:
+        st.session_state.vouchers = pd.DataFrame([
+            {
+                "رقم السند": 1001, "التاريخ": "2026-12-01", "النوع": "سند قبض",
+                "الحساب المدين": "1102 - البنك الأهلي - جاري", "الحساب الدائن": "4101 - إيرادات عمولات السداد والتمويل",
+                "المبلغ": 18000.0, "العميل": "خالد الشمري", "الشريك": "لا يوجد", "البيان": "عمولة استخراج تمويل وسداد مديونية"
+            },
+            {
+                "رقم السند": 1002, "التاريخ": "2026-12-05", "النوع": "سند صرف",
+                "الحساب المدين": "5101 - مصروفات إيجار ومرافق", "الحساب الدائن": "1101 - الصندوق الرئيسي",
+                "المبلغ": 5000.0, "العميل": "لا يوجد", "الشريك": "أحمد (شريك)", "البيان": "دفعة إيجار المكتب الشهرية"
+            }
+        ])
+
+    # الشركاء
+    if "partners" not in st.session_state:
+        st.session_state.partners = pd.DataFrame([
+            {"اسم الشريك": "أحمد (شريك)", "نسبة الشراكة %": 50.0, "رأس المال المدفوع": 130000.0},
+            {"اسم الشريك": "فهد (شريك)", "نسبة الشراكة %": 50.0, "رأس المال المدفوع": 130000.0},
+        ])
+
+    if "logged_in" not in st.session_state:
+        st.session_state.logged_in = False
+    if "current_office" not in st.session_state:
+        st.session_state.current_office = None
+
+init_office_data()
+
+# ==========================================
+# دوال المحاسبة والأستاذ العام
+# ==========================================
+def extract_acc_code(acc_str: str) -> str:
+    return str(acc_str).split(" - ")[0].strip()
+
+def compute_journal_entries() -> pd.DataFrame:
+    """توليد دفتر اليومية تلقائياً من السندات"""
+    rows = []
+    for _, v in st.session_state.vouchers.iterrows():
+        rows.append({
+            "رقم السند": v["رقم السند"],
+            "التاريخ": v["التاريخ"],
+            "النوع": v["النوع"],
+            "رقم الحساب": extract_acc_code(v["الحساب المدين"]),
+            "اسم الحساب": v["الحساب المدين"],
+            "مدين": float(v["المبلغ"]),
+            "دائن": 0.0,
+            "البيان": v["البيان"]
+        })
+        rows.append({
+            "رقم السند": v["رقم السند"],
+            "التاريخ": v["التاريخ"],
+            "النوع": v["النوع"],
+            "رقم الحساب": extract_acc_code(v["الحساب الدائن"]),
+            "اسم الحساب": v["الحساب الدائن"],
+            "مدين": 0.0,
+            "دائن": float(v["المبلغ"]),
+            "البيان": v["البيان"]
+        })
+    return pd.DataFrame(rows) if rows else pd.DataFrame(
+        columns=["رقم السند", "التاريخ", "النوع", "رقم الحساب", "اسم الحساب", "مدين", "دائن", "البيان"]
+    )
+
+def compute_trial_balance() -> pd.DataFrame:
+    """حساب ميزان المراجعة من الأرصدة الافتتاحية + حركة اليومية"""
+    je = compute_journal_entries()
+    tb_rows = []
+    for _, acc in st.session_state.coa.iterrows():
+        code = str(acc["رقم الحساب"])
+        name = acc["اسم الحساب"]
+        cat = acc["التصنيف"]
+        opening = float(acc["الرصيد الافتتاحي"])
+        
+        mov_dr = je.loc[je["رقم الحساب"] == code, "مدين"].sum() if not je.empty else 0.0
+        mov_cr = je.loc[je["رقم الحساب"] == code, "دائن"].sum() if not je.empty else 0.0
+        
+        # الطبيعة المحاسبية: الأصول والمصروفات مدينة، الباقي دائن
+        if cat in ["الأصول", "المصروفات"]:
+            closing = opening + mov_dr - mov_cr
+            bal_dr = closing if closing >= 0 else 0.0
+            bal_cr = abs(closing) if closing < 0 else 0.0
+        else:
+            closing = opening + mov_cr - mov_dr
+            bal_cr = closing if closing >= 0 else 0.0
+            bal_dr = abs(closing) if closing < 0 else 0.0
+            
+        tb_rows.append({
+            "رقم الحساب": code,
+            "اسم الحساب": name,
+            "التصنيف": cat,
+            "الرصيد الافتتاحي": opening,
+            "حركة مدين": mov_dr,
+            "حركة دائن": mov_cr,
+            "رصيد ختامي مدين": bal_dr,
+            "رصيد ختامي دائن": bal_cr
+        })
+    return pd.DataFrame(tb_rows)
+
+# ==========================================
+# واجهة الدخول والباقات (عند عدم تسجيل الدخول)
+# ==========================================
+if not st.session_state.logged_in:
     st.markdown("""
-    <div class="saas-header">
-        <h1>منصة سداد السحابية المتكاملة 💼</h1>
-        <p style="font-size: 18px;">نظام سداد الديون والمحاسبة متعدد المكاتب والشركات - الإصدار الاحترافي</p>
-    </div>
+        <div class="saas-header">
+            <h1>💼 منصة سداد السحابية المتكاملة</h1>
+            <p>نظام سداد الديون والمحاسبة متعدد المكاتب والشركات - الإصدار الاحترافي</p>
+        </div>
     """, unsafe_allow_html=True)
 
-    tab_login, tab_register, tab_pricing = st.tabs(["🔐 تسجيل دخول المكاتب والموظفين", "✨ تسجيل مكتب جديد (تجربة مجانية)", "💳 باقات الاشتراك"])
+    tab_login, tab_register, tab_plans = st.tabs([
+        "🔑 تسجيل دخول المكاتب والموظفين",
+        "✨ تسجيل مكتب جديد (تجربة مجانية)",
+        "💳 باقات الاشتراك"
+    ])
 
     with tab_login:
-        col_l, _ = st.columns([1, 1])
-        with col_l:
-            st.subheader("تسجيل الدخول الآمن")
-            version_choice = st.radio("النسخة المطلوبة:", ["النسخة الأصلية", "النسخة التجريبية (بيانات افتراضية)"], horizontal=True)
-            user_type = st.selectbox("نوع الحساب:", ["إدارة / شريك", "موظف تحصيل"])
-            login_email = st.text_input("اسم المستخدم أو البريد الإلكتروني", value="admin@sadad-riyadh.com" if user_type == "إدارة / شريك" else "ahmed@sadad.com")
-            login_pass = st.text_input("كلمة المرور", type="password", value="123456" if user_type == "إدارة / شريك" else "123")
-
-            if st.button("دخول المنصة 🔓"):
-                if version_choice == "النسخة التجريبية (بيانات افتراضية)":
-                    st.session_state.current_tenant = "comp_101"
-                    st.session_state.user_role = user_type
-                    st.session_state.logged_user_name = "مستخدم تجريبي"
-                    st.success("تم الدخول للنسخة التجريبية!")
+        col1, col2, col3 = st.columns([1, 2, 1])
+        with col2:
+            st.subheader("دخول النظام المحاسبي")
+            st.info("🚀 **النسخة الجاهزة (مكتب ضمان السداد):**\n\nالبريد: `daman@sadad.sa` | كلمة المرور: `123456`")
+            email = st.text_input("البريد الإلكتروني للمكتب", value="daman@sadad.sa")
+            password = st.text_input("كلمة المرور", type="password", value="123456")
+            if st.button("دخول للنظام", type="primary", use_container_width=True):
+                office = st.session_state.offices.get(email)
+                if office and office["password"] == hash_password(password):
+                    st.session_state.logged_in = True
+                    st.session_state.current_office = office
                     st.rerun()
                 else:
-                    found = False
-                    for t_id, t_data in st.session_state.tenants.items():
-                        if user_type == "إدارة / شريك":
-                            if t_data["admin_email"] == login_email and t_data["password_hash"] == hashlib.sha256(login_pass.encode()).hexdigest():
-                                st.session_state.current_tenant = t_id
-                                st.session_state.user_role = "إدارة"
-                                st.session_state.logged_user_name = t_data["name"]
-                                st.success(f"تم الدخول بنجاح: {t_data['name']}")
-                                st.rerun()
-                                found = True
-                                break
-                        else:
-                            for emp in t_data["employees"]:
-                                if emp["email"] == login_email and emp["password"] == login_pass:
-                                    st.session_state.current_tenant = t_id
-                                    st.session_state.user_role = "موظف"
-                                    st.session_state.logged_user_name = emp["name"]
-                                    st.success(f"تم دخول الموظف: {emp['name']}")
-                                    st.rerun()
-                                    found = True
-                                    break
-                    if not found:
-                        st.error("بيانات الدخول غير صحيحة!")
+                    st.error("بيانات الدخول غير صحيحة!")
 
     with tab_register:
-        col_r, _ = st.columns([1, 1])
-        with col_r:
-            st.subheader("افتح حساباً لمكتبك الآن (تجربة 14 يوماً)")
-            new_comp_name = st.text_input("اسم المؤسسة / المكتب")
-            new_email = st.text_input("البريد الإلكتروني للإدارة")
-            new_pass = st.text_input("كلمة المرور المطلوبة", type="password")
-            selected_plan = st.selectbox("اختر باقة الاشتراك لبدء التجربة:", ["الباقة الأساسية", "الباقة المتقدمة", "باقة المؤسسات"])
-
-            if st.button("إنشاء الحساب وبدء التشغيل 🚀"):
-                if new_comp_name and new_email and new_pass:
-                    t_id = f"comp_{len(st.session_state.tenants)+101}"
-                    st.session_state.tenants[t_id] = {
-                        "name": new_comp_name,
-                        "logo": "https://cdn-icons-png.flaticon.com/512/2830/2830284.png",
-                        "admin_email": new_email,
-                        "password_hash": hashlib.sha256(new_pass.encode()).hexdigest(),
-                        "plan": selected_plan,
-                        "expiry_date": (datetime.now() + timedelta(days=14)).strftime("%Y-%m-%d"),
-                        "currency": "ر.س",
-                        "chart": {
-                            "1101001": {"name": "صندوق النقدية الرئيسي", "type": "أصول متداولة", "balance_type": "مدين", "balance": 0.0},
-                            "1102001": {"name": "مصرف الراجحي - البنك", "type": "أصول متداولة", "balance_type": "مدين", "balance": 0.0},
-                            "1102002": {"name": "حساب الشبكة (مدى)", "type": "أصول متداولة", "balance_type": "مدين", "balance": 0.0},
-                            "2102001": {"name": "مستحقات عمولات الموظفين", "type": "التزامات متداولة", "balance_type": "دائن", "balance": 0.0},
-                            "5101001": {"name": "مصروفات عمولات تحصيل الموظفين", "type": "مصروفات", "balance_type": "مدين", "balance": 0.0},
-                        },
-                        "clients": [],
-                        "employees": [],
-                        "partners": [],
-                        "vouchers": [],
-                        "journal": []
+        col1, col2, col3 = st.columns([1, 2, 1])
+        with col2:
+            st.subheader("إنشاء حساب مكتب جديد")
+            new_office_name = st.text_input("اسم المكتب / الشركة")
+            new_email = st.text_input("البريد الإلكتروني")
+            new_pass = st.text_input("كلمة المرور", type="password", key="reg_pass")
+            new_plan = st.selectbox("اختر الباقة", ["الباقة الأساسية", "الباقة المتقدمة", "باقة المؤسسات"])
+            if st.button("إنشاء المكتب وتفعيل التجربة المجانية", type="primary", use_container_width=True):
+                if new_office_name and new_email and new_pass:
+                    st.session_state.offices[new_email] = {
+                        "office_name": new_office_name,
+                        "password": hash_password(new_pass),
+                        "plan": new_plan,
+                        "owner": "المدير العام"
                     }
-                    st.session_state.current_tenant = t_id
-                    st.session_state.user_role = "إدارة"
-                    st.session_state.logged_user_name = new_comp_name
-                    st.success(f"تم إنشاء حساب {new_comp_name} بنجاح!")
-                    st.rerun()
+                    st.success("تم تسجيل المكتب بنجاح! يمكنك الآن الدخول من تبويب تسجيل الدخول.")
                 else:
-                    st.error("يرجى ملء جميع الحقول.")
+                    st.warning("يرجى إكمال جميع الحقول.")
 
-    with tab_pricing:
+    with tab_plans:
         st.subheader("باقات الاشتراك في منصة سداد")
-        p_col1, p_col2, p_col3 = st.columns(3)
-        with p_col1:
-            st.markdown("""<div class="plan-card"><h3>الباقة الأساسية</h3><h2 style="color:#1e3a8a;">299 ر.س <span style="font-size:14px;">/ شهرياً</span></h2><hr><p>مستخدم واحد (مدير)</p><p>حتى 50 عميل مديونية</p><p>سندات قبض وصرف</p><p>شجرة الحسابات واليومية</p></div>""", unsafe_allow_html=True)
-        with p_col2:
-            st.markdown("""<div class="plan-card" style="border: 2px solid #1e3a8a;"><span style="background:#1e3a8a; color:white; padding:3px 10px; border-radius:15px; font-size:12px;">الأكثر طلباً ⭐</span><h3>الباقة المتقدمة</h3><h2 style="color:#1e3a8a;">699 ر.س <span style="font-size:14px;">/ شهرياً</span></h2><hr><p>مستخدمين وموظفين غير محدودين</p><p>عملاء مديونية غير محدودين</p><p><b>عمولات الموظفين المركبة</b></p><p><b>دراسة التمويل والالتزامات</b></p><p>توزيع أرباح الشركاء والتقارير</p></div>""", unsafe_allow_html=True)
-        with p_col3:
-            st.markdown("""<div class="plan-card"><h3>باقة المؤسسات</h3><h2 style="color:#1e3a8a;">1,499 ر.س <span style="font-size:14px;">/ شهرياً</span></h2><hr><p>كل ميزات الباقة المتقدمة</p><p>تخصيص الشعار والهوية بالكامل</p><p>ربط نطاق خاص (Domain)</p><p>دعم فني مخصص 24/7</p><p>نسخ احتياطي سحابي تلقائي</p></div>""", unsafe_allow_html=True)
-    st.stop()
-
-tenant_id = st.session_state.current_tenant
-tenant_data = st.session_state.tenants[tenant_id]
-cur = tenant_data["currency"]
-
-def post_tenant_entry(voucher_id, date, debit_acc, credit_acc, amount, notes):
-    entry_id = len(set([j['entry_id'] for j in tenant_data["journal"]])) + 1
-    tenant_data["journal"].append({
-        "entry_id": entry_id, "date": date, "voucher_id": voucher_id,
-        "acc_code": debit_acc, "acc_name": tenant_data["chart"][debit_acc]["name"],
-        "debit": float(amount), "credit": 0.0, "notes": notes
-    })
-    if tenant_data["chart"][debit_acc]["balance_type"] == "مدين":
-        tenant_data["chart"][debit_acc]["balance"] += float(amount)
-    else:
-        tenant_data["chart"][debit_acc]["balance"] -= float(amount)
-
-    tenant_data["journal"].append({
-        "entry_id": entry_id, "date": date, "voucher_id": voucher_id,
-        "acc_code": credit_acc, "acc_name": tenant_data["chart"][credit_acc]["name"],
-        "debit": 0.0, "credit": float(amount), "notes": notes
-    })
-    if tenant_data["chart"][credit_acc]["balance_type"] == "دائن":
-        tenant_data["chart"][credit_acc]["balance"] += float(amount)
-    else:
-        tenant_data["chart"][credit_acc]["balance"] -= float(amount)
-
-with st.sidebar:
-    st.image(tenant_data["logo"], width=65)
-    st.markdown(f"<h3 style='color:#1e3a8a; margin:0;'>{tenant_data['name']}</h3>", unsafe_allow_html=True)
-    st.markdown(f"👤 المستخدم: **{st.session_state.logged_user_name}** ({st.session_state.user_role})")
-    st.markdown(f"💼 الباقة: **{tenant_data['plan']}**")
-
-    if st.button("🚪 تسجيل الخروج"):
-        st.session_state.current_tenant = None
-        st.session_state.user_role = None
-        st.rerun()
-
-    st.markdown("---")
-    if st.session_state.user_role == "إدارة":
-        menu_options = [
-            "📊 لوحة التحكم والمؤشرات",
-            "🌳 شجرة الحسابات",
-            "📝 سندات القبض والصرف",
-            "📖 دفتر اليومية العامة",
-            "⚖️ ميزان المراجعة",
-            "👥 إدارة العملاء والديون",
-            "💳 دراسة التمويل والالتزامات",
-            "🧑‍💼 إدارة الموظفين والعمولات",
-            "🏦 الخزينة والبنك والشبكة",
-            "💰 توزيع أرباح الشركاء",
-            "📈 التقارير المالية الختامية",
-            "⚙️ إعدادات حساب المنشأة"
-        ]
-    else:
-        menu_options = [
-            "📊 لوحة الموظف وعمولاتي",
-            "📝 إصدار سند قبض",
-            "👥 عملائي الموكلين",
-            "💳 دراسة التمويل والالتزامات",
-            "📂 كشف سنداتي"
-        ]
-    menu = st.radio("الخيارات المتاحة:", menu_options)
-
-if menu == "📊 لوحة التحكم والمؤشرات":
-    st.title("📊 لوحة التحكم والملخص المالي للمنشأة")
-    total_debts = sum(c['total_debt'] for c in tenant_data["clients"])
-    total_paid = sum(c['paid'] for c in tenant_data["clients"])
-    remaining_debts = sum(c['remaining'] for c in tenant_data["clients"])
-    cash_bal = tenant_data["chart"].get("1101001", {}).get("balance", 0.0)
-    bank_bal = tenant_data["chart"].get("1102001", {}).get("balance", 0.0)
-    net_bal = tenant_data["chart"].get("1102002", {}).get("balance", 0.0)
-
-    c1, c2, c3, c4 = st.columns(4)
-    with c1:
-        st.markdown(f"""<div class='metric-card'><h4 style='color:#1e3a8a; margin:0;'>إجمالي الديون</h4><h2 style='margin:10px 0;'>{total_debts:,.2f} {cur}</h2><small>قيد المتابعة</small></div>""", unsafe_allow_html=True)
-    with c2:
-        pct_paid = (total_paid / total_debts * 100) if total_debts > 0 else 0.0
-        st.markdown(f"""<div class='metric-card' style='border-right-color:#10b981;'><h4 style='color:#10b981; margin:0;'>المحصل والمسدد</h4><h2 style='margin:10px 0;'>{total_paid:,.2f} {cur}</h2><small>بنسبة تحصيل {pct_paid:.1f}%</small></div>""", unsafe_allow_html=True)
-    with c3:
-        st.markdown(f"""<div class='metric-card' style='border-right-color:#ef4444;'><h4 style='color:#ef4444; margin:0;'>المتبقي المستحق</h4><h2 style='margin:10px 0;'>{remaining_debts:,.2f} {cur}</h2><small>ديون جارية</small></div>""", unsafe_allow_html=True)
-    with c4:
-        st.markdown(f"""<div class='metric-card' style='border-right-color:#f59e0b;'><h4 style='color:#f59e0b; margin:0;'>إجمالي السيولة</h4><h2 style='margin:10px 0;'>{cash_bal+bank_bal+net_bal:,.2f} {cur}</h2><small>صندوق + بنك + شبكة</small></div>""", unsafe_allow_html=True)
-
-    st.markdown("---")
-    st.subheader("💳 أرصدة قنوات السداد")
-    col_chan1, col_chan2, col_chan3 = st.columns(3)
-    col_chan1.info(f"💵 الصندوق (كاش): {cash_bal:,.2f} {cur}")
-    col_chan2.success(f"🏦 مصرف الراجحي (البنك): {bank_bal:,.2f} {cur}")
-    col_chan3.warning(f"📶 حساب الشبكة (مدى): {net_bal:,.2f} {cur}")
-
-    st.markdown("---")
-    st.subheader("📋 آخر سندات التحصيل والقبض")
-    if tenant_data["vouchers"]:
-        st.dataframe(pd.DataFrame(tenant_data["vouchers"]).rename(columns={
-            "id": "رقم السند", "date": "التاريخ", "client": "العميل", "amount": "المبلغ",
-            "payment_method": "طريقة السداد", "employee": "الموظف", "emp_comm": "عمولة الموظف", "net_to_partners": "صافي الشركاء"
-        }), use_container_width=True)
-
-elif menu == "📊 لوحة الموظف وعمولاتي":
-    st.title(f"🧑‍💼 لوحة تحكم الموظف: {st.session_state.logged_user_name}")
-    emp_obj = next((e for e in tenant_data["employees"] if e["name"] == st.session_state.logged_user_name), None)
-    if emp_obj:
-        col_e1, col_e2, col_e3 = st.columns(3)
-        col_e1.metric("إجمالي العمولات المستحقة", f"{emp_obj['total_earned_comm']:,.2f} {cur}")
-        col_e2.metric("طريقة الاحتساب", f"{emp_obj['comm_type']}")
-        col_e3.metric("قيمة العمولة الأساسية", f"{emp_obj['comm_val']}")
-        st.markdown("---")
-        st.subheader("📋 سنداتي المحصلة")
-        my_vouchers = [v for v in tenant_data["vouchers"] if v["employee"] == emp_obj["name"]]
-        if my_vouchers:
-            st.dataframe(pd.DataFrame(my_vouchers), use_container_width=True)
-        else:
-            st.info("لا توجد سندات مسجلة باسمك حتى الآن.")
-
-elif menu == "🌳 شجرة الحسابات":
-    st.title("🌳 شجرة ودليل الحسابات المحاسبية")
-    with st.expander("➕ إضافة حساب جديد"):
-        with st.form("حساب_جديد"):
-            code = st.text_input("رمز الحساب")
-            name = st.text_input("اسم الحساب")
-            acc_type = st.selectbox("نوع الحساب", ["أصول متداولة", "التزامات متداولة", "حقوق ملكية", "إيرادات", "مصروفات"])
-            nature = st.selectbox("طبيعة الحساب", ["مدين", "دائن"])
-            bal = st.number_input("الرصيد الافتتاحي", min_value=0.0)
-            if st.form_submit_button("حفظ الحساب"):
-                tenant_data["chart"][code] = {"name": name, "type": acc_type, "balance_type": nature, "balance": bal}
-                st.success("تم الحفظ بنجاح.")
-                st.rerun()
-
-    acc_list = [{"الرمز": k, "اسم الحساب": v["name"], "التصنيف": v["type"], "الطبيعة": v["balance_type"], "الرصيد الحالي": f"{v['balance']:,.2f} {cur}"} for k, v in tenant_data["chart"].items()]
-    st.dataframe(pd.DataFrame(acc_list), use_container_width=True)
-
-elif menu in ["📝 سندات القبض والصرف", "📝 إصدار سند قبض"]:
-    st.title("📝 سندات القبض والصرف والفوترة الإلكترونية")
-    tab1, tab2, tab3 = st.tabs(["💵 سند قبض جديد", "💸 سند صرف جديد", "📋 طباعة السندات والتحقق"])
-
-    with tab1:
-        st.subheader("إصدار سند قبض وإثبات العمولة")
-        with st.form("سند_قبض"):
-            c_sel = st.selectbox("العميل", [c["name"] for c in tenant_data["clients"]])
-            amount_val = st.number_input("المبلغ المقبوض", min_value=1.0, value=1000.0)
-            pay_m = st.selectbox("طريقة السداد", ["الصندوق", "البنك", "الشبكة"])
-            if st.session_state.user_role == "إدارة":
-                emp_sel = st.selectbox("الموظف المسؤول", [e["name"] for e in tenant_data["employees"]])
-            else:
-                emp_sel = st.session_state.logged_user_name
-                st.info(f"الموظف الحالي: {emp_sel}")
-            notes_val = st.text_input("البيان", "قسط سداد مديونية")
-            date_val = st.date_input("التاريخ", datetime.now())
-
-            if st.form_submit_button("حفظ وترحيل سند القبض"):
-                c_obj = next(c for c in tenant_data["clients"] if c["name"] == c_sel)
-                emp_obj = next((e for e in tenant_data["employees"] if e["name"] == emp_sel), None)
-                comm_amt = 0.0
-                if emp_obj:
-                    if emp_obj["comm_type"] == "مبلغ مقطوع":
-                        comm_amt = emp_obj["comm_val"]
-                    elif emp_obj["comm_type"] == "نسبة مئوية":
-                        comm_amt = amount_val * (emp_obj["comm_val"] / 100.0)
-                    elif emp_obj["comm_type"] == "مبلغ + نسبة":
-                        comm_amt = emp_obj["comm_val"] + (amount_val * (emp_obj["comm_pct"] / 100.0))
-                    emp_obj["total_earned_comm"] += comm_amt
-
-                bank_code = "1101001" if pay_m == "الصندوق" else ("1102001" if pay_m == "البنك" else "1102002")
-                v_id = f"REC-{len(tenant_data['vouchers'])+1:03d}"
-
-                tenant_data["vouchers"].append({
-                    "id": v_id, "date": str(date_val), "type": "سند قبض",
-                    "client": c_sel, "amount": amount_val, "payment_method": pay_m,
-                    "bank_acc": bank_code, "employee": emp_sel, "emp_comm": comm_amt,
-                    "net_to_partners": amount_val - comm_amt, "notes": notes_val, "posted": True
-                })
-                c_obj["paid"] += amount_val
-                c_obj["remaining"] = max(0.0, c_obj["total_debt"] - c_obj["paid"])
-
-                post_tenant_entry(v_id, str(date_val), bank_code, c_obj["acc_code"], amount_val, f"سند قبض {v_id}: {notes_val}")
-                if comm_amt > 0:
-                    post_tenant_entry(v_id, str(date_val), "5101001", "2102001", comm_amt, f"إثبات عمولة الموظف {emp_sel}")
-
-                st.success(f"تم حفظ السند {v_id} بنجاح وترحيل القيود وتخصيص عمولة {comm_amt:,.2f} {cur} للموظف!")
-                st.rerun()
-
-    with tab2:
-        st.subheader("إصدار سند صرف")
-        with st.form("سند_صرف"):
-            payee = st.text_input("المستفيد")
-            amt_s = st.number_input("المبلغ", min_value=1.0, value=500.0)
-            from_acc = st.selectbox("الصرف من:", ["1101001 - صندوق النقدية الرئيسي", "1102001 - مصرف الراجحي - البنك", "1102002 - حساب الشبكة (مدى)"])
-            to_acc = st.selectbox("الحساب المدين (نوع المصروف):", [f"{k} - {v['name']}" for k, v in tenant_data["chart"].items() if k.startswith(('5', '2', '3'))])
-            notes_s = st.text_input("البيان ")
-            date_s = st.date_input("التاريخ ", datetime.now())
-
-            if st.form_submit_button("حفظ وترحيل سند الصرف"):
-                from_code = from_acc.split(" - ")[0]
-                to_code = to_acc.split(" - ")[0]
-                v_id = f"PAY-{len(tenant_data['vouchers'])+1:03d}"
-
-                tenant_data["vouchers"].append({
-                    "id": v_id, "date": str(date_s), "type": "سند صرف",
-                    "client": payee, "amount": amt_s, "payment_method": from_acc.split(" - ")[1],
-                    "bank_acc": from_code, "employee": "الإدارة", "emp_comm": 0.0,
-                    "net_to_partners": 0.0, "notes": notes_s, "posted": True
-                })
-                post_tenant_entry(v_id, str(date_s), to_code, from_code, amt_s, f"سند صرف {v_id}: {notes_s}")
-                st.success(f"تم حفظ السند {v_id} وترحيله بنجاح!")
-                st.rerun()
-
-    with tab3:
-        st.subheader("🖨️ استعراض وطباعة السندات وإرسال الإشعارات")
-        if tenant_data["vouchers"]:
-            v_sel_id = st.selectbox("اختر السند للاستعراض والطباعة / الإشعار:", [v["id"] for v in tenant_data["vouchers"]])
-            v_data = next(v for v in tenant_data["vouchers"] if v["id"] == v_sel_id)
-            st.markdown(f"""
-            <div class="receipt-box">
-                <table style="width:100%; border-collapse: collapse;">
-                    <tr>
-                        <td style="text-align:right; font-weight:bold; font-size:18px;">{tenant_data['name']}</td>
-                        <td style="text-align:left;"><img src="{tenant_data['logo']}" width="50"></td>
-                    </tr>
-                </table>
-                <hr style="border: 1px dashed #1e3a8a;">
-                <h3 style="text-align:center; color:#1e3a8a;">{v_data['type'].upper()} (رقم: {v_data['id']})</h3>
-                <p><b>التاريخ:</b> {v_data['date']}</p>
-                <p><b>العميل / المستلم:</b> {v_data['client']}</p>
-                <p><b>المبلغ:</b> {v_data['amount']:,.2f} {cur}</p>
-                <p><b>طريقة الدفع:</b> {v_data['payment_method']}</p>
-                <p><b>الموظف المسؤول:</b> {v_data['employee']}</p>
-                <p><b>البيان:</b> {v_data['notes']}</p>
-                <hr style="border: 1px dashed #1e3a8a;">
-                <p style="text-align:center; font-size:12px; color:gray;">فاتورة ضريبية مبسطة - تم الترحيل سحابياً لنظام سداد</p>
-            </div>
+        p1, p2, p3 = st.columns(3)
+        with p1:
+            st.markdown("""
+                <div class="pricing-card">
+                    <h3>الباقة الأساسية</h3>
+                    <div class="price">299 ر.س <span style="font-size:14px; color:#64748b;">/ شهرياً</span></div>
+                    <hr>
+                    <p>مستخدم واحد (مدير)</p>
+                    <p>حتى 50 عميل مديونية</p>
+                    <p>سندات قبض وصرف</p>
+                    <p>شجرة الحسابات واليومية</p>
+                </div>
+            """, unsafe_allow_html=True)
+        with p2:
+            st.markdown("""
+                <div class="pricing-card-featured">
+                    <div class="badge">⭐ الأكثر طلباً</div>
+                    <h3>الباقة المتقدمة</h3>
+                    <div class="price">699 ر.س <span style="font-size:14px; color:#64748b;">/ شهرياً</span></div>
+                    <hr>
+                    <p>مستخدمين وموظفين غير محدودين</p>
+                    <p>عملاء مديونية غير محدودين</p>
+                    <p>عمولات الموظفين المركبة</p>
+                    <p>دراسة التمويل والالتزامات</p>
+                    <p>توزيع أرباح الشركاء والتقارير</p>
+                </div>
+            """, unsafe_allow_html=True)
+        with p3:
+            st.markdown("""
+                <div class="pricing-card">
+                    <h3>باقة المؤسسات</h3>
+                    <div class="price">1,499 ر.س <span style="font-size:14px; color:#64748b;">/ شهرياً</span></div>
+                    <hr>
+                    <p>كل ميزات الباقة المتقدمة</p>
+                    <p>تخصيص الشعار والهوية بالكامل</p>
+                    <p>ربط نطاق خاص (Domain)</p>
+                    <p>دعم فني مخصص 24/7</p>
+                    <p>نسخ احتياطي سحابي تلقائي</p>
+                </div>
             """, unsafe_allow_html=True)
 
-            col_b1, col_b2 = st.columns(2)
-            with col_b1:
-                st.button("🖨️ طباعة السند (PDF)")
-            with col_b2:
-                client_phone = next((c["phone"] for c in tenant_data["clients"] if c["name"] == v_data["client"]), "0500000000")
-                if st.button("💬 إرسال إشعار سداد عبر WhatsApp"):
-                    st.success(f"تم إرسال إشعار السداد بنجاح إلى الرقم {client_phone}!")
+# ==========================================
+# النظام الداخلي (مكتب ضمان السداد)
+# ==========================================
+else:
+    office_name = st.session_state.current_office["office_name"]
+    
+    st.sidebar.markdown(f"### 🏢 {office_name}")
+    st.sidebar.caption(f"الباقة: {st.session_state.current_office['plan']}")
+    st.sidebar.divider()
+    
+    menu = st.sidebar.radio("القائمة الرئيسية", [
+        "📊 لوحة المؤشرات",
+        "🧮 الفحص الائتماني والأهلية",
+        "👥 العملاء وكشف الحساب",
+        "🧾 سندات القبض والصرف",
+        "🌳 شجرة الحسابات والأرصدة",
+        "📘 اليومية وميزان المراجعة",
+        "📑 القوائم المالية",
+        "🤝 الشركاء والمصروفات والأرباح",
+    ])
+    
+    st.sidebar.divider()
+    if st.sidebar.button("🚪 تسجيل الخروج", use_container_width=True):
+        st.session_state.logged_in = False
+        st.rerun()
 
-elif menu in ["📖 دفتر اليومية العامة", "📂 كشف سنداتي"]:
-    st.title("📖 دفتر اليومية العامة")
-    if tenant_data["journal"]:
-        df_j = pd.DataFrame(tenant_data["journal"])
-        st.dataframe(df_j.rename(columns={
-            "entry_id": "رقم القيد", "date": "التاريخ", "voucher_id": "المستند",
-            "acc_code": "الحساب", "acc_name": "اسم الحساب", "debit": "مدين", "credit": "دائن", "notes": "البيان"
-        }), use_container_width=True)
-    else:
-        st.info("لا توجد قيود حالياً.")
+    # حسابات سريعة للقوائم
+    tb = compute_trial_balance()
+    revenues = tb.loc[tb["التصنيف"] == "الإيرادات", "رصيد ختامي دائن"].sum() - tb.loc[tb["التصنيف"] == "الإيرادات", "رصيد ختامي مدين"].sum()
+    expenses = tb.loc[tb["التصنيف"] == "المصروفات", "رصيد ختامي مدين"].sum() - tb.loc[tb["التصنيف"] == "المصروفات", "رصيد ختامي دائن"].sum()
+    net_profit = revenues - expenses
 
-elif menu == "⚖️ ميزان المراجعة":
-    st.title("⚖️ ميزان المراجعة بالأرصدة")
-    tb = []
-    for k, v in tenant_data["chart"].items():
-        deb = sum(j["debit"] for j in tenant_data["journal"] if j["acc_code"] == k)
-        cre = sum(j["credit"] for j in tenant_data["journal"] if j["acc_code"] == k)
-        tb.append({"كود الحساب": k, "اسم الحساب": v["name"], "مجموع مدين": deb, "مجموع دائن": cre, "الرصيد": f"{v['balance']:,.2f}"})
-    st.dataframe(pd.DataFrame(tb), use_container_width=True)
-
-elif menu in ["👥 إدارة العملاء والديون", "👥 عملائي الموكلين"]:
-    st.title("👥 إدارة العملاء ومتابعة تحصيل الديون")
-    with st.expander("➕ تسجيل عميل مديونية جديد"):
-        with st.form("عميل"):
-            c_name = st.text_input("اسم العميل")
-            c_phone = st.text_input("رقم الجوال", value="0500000000")
-            c_debt = st.number_input("إجمالي الدين", min_value=0.0)
-            c_comm = st.number_input("نسبة عمولة التحصيل للشركة (%)", min_value=0.0, value=10.0)
-            if st.form_submit_button("حفظ"):
-                code = f"110300{len(tenant_data['clients'])+1:02d}"
-                tenant_data["chart"][code] = {"name": f"ذمم - {c_name}", "type": "أصول متداولة", "balance_type": "مدين", "balance": c_debt}
-                tenant_data["clients"].append({
-                    "id": f"C{len(tenant_data['clients'])+1:03d}", "name": c_name, "acc_code": code,
-                    "phone": c_phone, "total_debt": c_debt, "paid": 0.0, "remaining": c_debt, "commission_rate": c_comm, "status": "نشط"
-                })
-                st.success("تم الحفظ بنجاح.")
-                st.rerun()
-
-    st.dataframe(pd.DataFrame(tenant_data["clients"]), use_container_width=True)
-
-elif menu == "💳 دراسة التمويل والالتزامات":
-    st.title("💳 دراسة التمويل وإعادة الجدولة من واقع الراتب والالتزامات")
-    col_f1, col_f2 = st.columns(2)
-    with col_f1:
-        st.subheader("بيانات العميل المالية")
-        basic = st.number_input("الراتب الأساسي (ر.س)", min_value=1000.0, value=10000.0)
-        allowance = st.number_input("البدلات (ر.س)", min_value=0.0, value=2500.0)
-        tot_inc = basic + allowance
-        st.info(f"إجمالي الراتب: {tot_inc:,.2f} ر.س")
-        bank_loan = st.number_input("قسط التمويل البنكي الحالي", min_value=0.0, value=2500.0)
-        car_loan = st.number_input("قسط السيارة", min_value=0.0, value=1200.0)
-        tot_commit = bank_loan + car_loan
-        st.markdown(f"**إجمالي الالتزامات الحالية:** `{tot_commit:,.2f} ر.س`")
-
-    with col_f2:
-        st.subheader("تحليل الأهلية والاستقطاع DSR")
-        dsr = (tot_commit / tot_inc * 100) if tot_inc > 0 else 0
-        max_allowed = 45.0
-        if dsr > max_allowed:
-            st.markdown(f"""<div class="eligibility-box" style="background-color:#fecaca; color:#991b1b;">❌ تجاوز نسبة الاستقطاع النظامية! نسبة عبء الدين الحالي: {dsr:.1f}% (الحد الأقصى: {max_allowed}%)</div>""", unsafe_allow_html=True)
-        else:
-            avail = max(0.0, (tot_inc * (max_allowed / 100)) - tot_commit)
-            st.markdown(f"""<div class="eligibility-box" style="background-color:#d1fae5; color:#065f46;">✅ العميل مؤهل! نسبة عبء الدين: {dsr:.1f}%. القسط الإضافي المتاح: {avail:,.2f} ر.س</div>""", unsafe_allow_html=True)
-
-elif menu == "🧑‍💼 إدارة الموظفين والعمولات":
-    st.title("🧑‍💼 إدارة الموظفين والعمولات")
-    with st.expander("➕ إضافة موظف جديد"):
-        with st.form("موظف"):
-            e_name = st.text_input("اسم الموظف")
-            e_email = st.text_input("البريد الإلكتروني للدخول")
-            e_pass = st.text_input("كلمة المرور")
-            e_role = st.selectbox("الوظيفة", ["مسؤول تحصيل", "محصل ميداني"])
-            c_type = st.selectbox("نوع العمولة", ["مبلغ مقطوع", "نسبة مئوية", "مبلغ + نسبة"])
-            c_val = st.number_input("القيمة / النسبة", min_value=0.0, value=5.0)
-            if st.form_submit_button("حفظ الموظف"):
-                tenant_data["employees"].append({
-                    "id": f"EMP{len(tenant_data['employees'])+1:02d}", "name": e_name, "email": e_email, "password": e_pass,
-                    "role": e_role, "comm_type": c_type, "comm_val": c_val, "total_earned_comm": 0.0
-                })
-                st.success("تمت إضافة الموظف بنجاح.")
-                st.rerun()
-
-    st.dataframe(pd.DataFrame(tenant_data["employees"]), use_container_width=True)
-
-elif menu == "🏦 الخزينة والبنك والشبكة":
-    st.title("🏦 تتبع الصندوق والبنك والشبكة")
-    c_col1, c_col2, c_col3 = st.columns(3)
-    c_col1.metric("💵 الصندوق (كاش)", f"{tenant_data['chart'].get('1101001', {}).get('balance', 0.0):,.2f} {cur}")
-    c_col2.metric("🏦 مصرف الراجحي - البنك", f"{tenant_data['chart'].get('1102001', {}).get('balance', 0.0):,.2f} {cur}")
-    c_col3.metric("📶 حساب الشبكة (مدى)", f"{tenant_data['chart'].get('1102002', {}).get('balance', 0.0):,.2f} {cur}")
-
-elif menu == "💰 توزيع أرباح الشركاء":
-    st.title("💰 توزيع أرباح الشركاء")
-    total_col = sum(v["amount"] for v in tenant_data["vouchers"])
-    total_com = sum(v["emp_comm"] for v in tenant_data["vouchers"])
-    net_profit = total_col - total_com
-    st.info(f"صافي الأرباح للتوزيع: {net_profit:,.2f} {cur}")
-
-    partner_rows = []
-    for p in tenant_data["partners"]:
-        share = net_profit * (p["share_pct"] / 100.0)
-        partner_rows.append({
-            "الشريك": p["name"],
-            "نسبة الشراكة": f"{p['share_pct']}%",
-            "الحصة من الأرباح": f"{share:,.2f} {cur}",
-            "المسحوبات السابقة": f"{p['withdrawn']:,.2f} {cur}",
-            "المتبقي المستحق": f"{max(0.0, share - p['withdrawn']):,.2f} {cur}"
-        })
-    st.table(pd.DataFrame(partner_rows))
-
-elif menu == "📈 التقارير المالية الختامية":
-    st.title("📈 التقارير المالية الختامية للمنشأة")
-    rep_tab1, rep_tab2, rep_tab3 = st.tabs(["📊 قائمة الدخل (الأرباح والخسائر)", "⚖️ الميزانية العمومية", "💸 كشف التدفقات النقدية"])
-
-    with rep_tab1:
-        st.subheader("قائمة الدخل للفترة")
-        revenues = sum(v["amount"] for v in tenant_data["vouchers"] if v["type"] == "سند قبض")
-        emp_expenses = sum(v["emp_comm"] for v in tenant_data["vouchers"] if v["type"] == "سند قبض")
-        other_exp = tenant_data["chart"].get("5101002", {}).get("balance", 0.0)
-        total_exp = emp_expenses + other_exp
-        net_inc = revenues - total_exp
-
+    # ------------------------------------------
+    # 1. لوحة المؤشرات
+    # ------------------------------------------
+    if menu == "📊 لوحة المؤشرات":
         st.markdown(f"""
-        <div style="background-color:#f1f5f9; padding:20px; border-radius:10px;">
-            <h4>إجمالي إيرادات تحصيل الديون: <b>{revenues:,.2f} {cur}</b></h4>
-            <p>(-) مصروفات عمولات الموظفين: {emp_expenses:,.2f} {cur}</p>
-            <p>(-) مصروفات إدارية وتشغيلية: {other_exp:,.2f} {cur}</p>
-            <hr>
-            <h3 style="color:#10b981;">صافي الربح التشغيلي: {net_inc:,.2f} {cur}</h3>
-        </div>
+            <div class="saas-header" style="padding:18px;">
+                <h2 style="margin:0;">{office_name}</h2>
+                <p style="margin:5px 0 0 0;">لوحة التحكم المالية ومتابعة طلبات السداد والتمويل</p>
+            </div>
         """, unsafe_allow_html=True)
 
-    with rep_tab2:
-        st.subheader("الميزانية العمومية (المركز المالي)")
-        assets_total = sum(v["balance"] for k, v in tenant_data["chart"].items() if v["type"] == "أصول متداولة")
-        liabilities_total = sum(v["balance"] for k, v in tenant_data["chart"].items() if v["type"] == "التزامات متداولة")
-        equity_total = sum(v["balance"] for k, v in tenant_data["chart"].items() if v["type"] == "حقوق ملكية")
+        c1, c2, c3, c4 = st.columns(4)
+        total_debts = st.session_state.clients["مبلغ المديونية للسداد"].sum() if not st.session_state.clients.empty else 0
+        with c1:
+            st.markdown(f'<div class="metric-card"><h3>إجمالي الإيرادات</h3><h2>{revenues:,.0f} ر.س</h2></div>', unsafe_allow_html=True)
+        with c2:
+            st.markdown(f'<div class="metric-card"><h3>إجمالي المصروفات</h3><h2>{expenses:,.0f} ر.س</h2></div>', unsafe_allow_html=True)
+        with c3:
+            st.markdown(f'<div class="metric-card"><h3>صافي الأرباح</h3><h2>{net_profit:,.0f} ر.س</h2></div>', unsafe_allow_html=True)
+        with c4:
+            st.markdown(f'<div class="metric-card"><h3>إجمالي المديونيات النشطة</h3><h2>{total_debts:,.0f} ر.س</h2></div>', unsafe_allow_html=True)
 
-        col_b1, col_b2 = st.columns(2)
-        with col_b1:
-            st.info(f"إجمالي الأصول المتداولة: {assets_total:,.2f} {cur}")
-        with col_b2:
-            st.success(f"إجمالي الالتزامات وحقوق الملكية: {liabilities_total + equity_total:,.2f} {cur}")
+        st.subheader("آخر السندات المسجلة")
+        st.dataframe(st.session_state.vouchers.tail(5), use_container_width=True, hide_index=True)
 
-    with rep_tab3:
-        st.subheader("كشف التدفقات النقدية")
-        st.write("حركة التدفقات النقدية الداخلة والخارجة من الصندوق والبنك والشبكة:")
-        st.dataframe(pd.DataFrame(tenant_data["vouchers"])[["date", "type", "client", "amount", "payment_method"]], use_container_width=True)
+    # ------------------------------------------
+    # 2. الفحص الائتماني والأهلية (قانون البنوك وساما)
+    # ------------------------------------------
+    elif menu == "🧮 الفحص الائتماني والأهلية":
+        st.header("🧮 الفحص الائتماني وحاسبة الأهلية التمويلية")
+        st.caption("مبنية على ضوابط البنك المركزي السعودي (ساما) لحساب الاستقطاع الشهري والتمويل المتاح.")
 
-elif menu == "⚙️ إعدادات حساب المنشأة":
-    st.title("⚙️ إعدادات حساب المنشأة")
-    with st.form("إعدادات"):
-        tenant_data["name"] = st.text_input("اسم المؤسسة", value=tenant_data["name"])
-        tenant_data["logo"] = st.text_input("رابط الشعار", value=tenant_data["logo"])
-        tenant_data["currency"] = st.text_input("العملة", value=tenant_data["currency"])
-        if st.form_submit_button("حفظ الإعدادات"):
-            st.success("تم الحفظ بنجاح.")
+        col1, col2 = st.columns(2)
+        with col1:
+            client_name_calc = st.text_input("اسم العميل (للمعاينة أو الحفظ)")
+            salary = st.number_input("الراتب الشهري الصافي (ر.س)", min_value=0.0, value=12000.0, step=500.0)
+            obligations = st.number_input("إجمالي الالتزامات الشهرية الحالية (ر.س)", min_value=0.0, value=2000.0, step=250.0)
+            has_mortgage = st.checkbox("هل يوجد تمويل عقاري قائم؟")
+            simah_status = st.selectbox("حالة سمة (SIMAH)", ["منتظم", "تعثرات مسددة", "تعثرات قائمة", "بدون سجل ائتماني"])
+        with col2:
+            sector = st.selectbox("جهة العمل", ["القطاع الحكومي / شبه حكومي", "قطاع خاص معتمد", "قطاع خاص غير معتمد", "متقاعد"])
+            months = st.slider("مدة التمويل المطلوبة (بالأشهر)", min_value=12, max_value=60, value=60, step=12)
+            profit_rate = st.number_input("هامش الربح السنوي المتوقع (%)", min_value=0.0, max_value=15.0, value=3.5, step=0.25)
+            debt_to_pay = st.number_input("مبلغ المديونية المراد سدادها (ر.س)", min_value=0.0, value=50000.0, step=1000.0)
+
+        # تطبيق قانون الاستقطاع (ساما)
+        if has_mortgage:
+            max_ratio = 0.65 if salary >= 15000 else 0.55
+            law_desc = "نسبة استقطاع قصوى مع عقاري (65% لراتب 15,000+ أو 55% لأقل)"
+        else:
+            max_ratio = 0.45 if obligations > 0 else 0.3333
+            # التمويل الشخصي لوحده 33.33% والحد الأقصى الكلي بدون عقاري 45%
+            personal_cap = 0.3333
+            law_desc = "نسبة التمويل الشخصي النظامية (33.33%) والحد الأقصى للالتزامات الكلية (45%)"
+
+        max_total_deduction = salary * max_ratio
+        available_installment = max(0.0, max_total_deduction - obligations)
+        current_ratio = (obligations / salary * 100) if salary > 0 else 0
+
+        # حساب مبلغ التمويل التقريبي (معادلة القسط الثابت)
+        years = months / 12.0
+        total_factor = 1 + (profit_rate / 100.0) * years
+        max_finance_amount = (available_installment * months) / total_factor if total_factor > 0 else 0.0
+        surplus_after_debt = max_finance_amount - debt_to_pay
+
+        st.divider()
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("نسبة الاستقطاع الحالية", f"{current_ratio:.1f}%")
+        m2.metric("القسط المتاح شهرياً", f"{available_installment:,.0f} ر.س")
+        m3.metric("أقصى تمويل متاح (تقريبي)", f"{max_finance_amount:,.0f} ر.س")
+        m4.metric("صافي الفائض بعد السداد", f"{surplus_after_debt:,.0f} ر.س")
+
+        st.info(f"📌 **القانون المطبق:** {law_desc} | الحد الأقصى للاستقطاع: **{max_total_deduction:,.0f} ر.س**")
+
+        # توصية البنك / شركة التمويل
+        if simah_status == "تعثرات قائمة":
+            st.error("⚠️ **التوصية:** العميل لديه تعثرات قائمة في سمة. يجب سداد التعثر وتحديث التقرير قبل التقديم للبنوك، أو التوجه لحلول سداد المديونيات.")
+        elif current_ratio >= (max_ratio * 100) or available_installment < 500:
+            st.warning("⚠️ **التوصية:** نسبة الاستقطاع مرتفعة جداً لدى البنوك. يُنصح بـ **إعادة جدولة / دمج التزامات** أو التوجه لشركات تمويل مرنة بعد تخفيض الالتزام.")
+        else:
+            if sector == "القطاع الحكومي / شبه حكومي":
+                st.success("✅ **مؤهل للتمويل البنكي:** مناسب لتحويل الراتب للبنوك الكبرى (الراجحي، الأهلي، الإنماء، البلاد) بأقل هامش ربح.")
+            else:
+                st.success("✅ **مؤهل:** يمكن التقديم عبر البنوك المعتمدة لجهة العمل أو شركات التمويل (مثل النايفات، التيسير، متاجر، إمكان).")
+
+    # ------------------------------------------
+    # 3. العملاء وكشف الحساب
+    # ------------------------------------------
+    elif menu == "👥 العملاء وكشف الحساب":
+        st.header("👥 إدارة العملاء وكشف الحساب")
+        t1, t2 = st.tabs(["قائمة العملاء وإضافة جديد", "كشف حساب عميل تفصيلي"])
+
+        with t1:
+            with st.expander("➕ إضافة عميل جديد"):
+                cc1, cc2, cc3 = st.columns(3)
+                c_name = cc1.text_input("اسم العميل")
+                c_phone = cc2.text_input("رقم الجوال")
+                c_work = cc3.selectbox("جهة العمل", ["القطاع الحكومي", "قطاع خاص معتمد", "قطاع خاص", "متقاعد"])
+                cc4, cc5, cc6 = st.columns(3)
+                c_bank = cc4.text_input("البنك الحالي", "الراجحي")
+                c_sal = cc5.number_input("الراتب الصافي", min_value=0.0, value=10000.0)
+                c_obl = cc6.number_input("الالتزامات الشهرية", min_value=0.0, value=0.0)
+                c_debt = st.number_input("مبلغ المديونية للسداد", min_value=0.0, value=30000.0)
+                c_status = st.selectbox("حالة الملف", ["قيد الدراسة", "قيد التنفيذ", "تم السداد", "مغلق"])
+                if st.button("حفظ العميل"):
+                    new_id = f"C-{101 + len(st.session_state.clients)}"
+                    new_row = {
+                        "رقم العميل": new_id, "اسم العميل": c_name, "رقم الجوال": c_phone,
+                        "جهة العمل": c_work, "البنك الحالي": c_bank, "الراتب الصافي": c_sal,
+                        "الالتزامات الشهرية": c_obl, "مبلغ المديونية للسداد": c_debt, "الحالة": c_status
+                    }
+                    st.session_state.clients = pd.concat([st.session_state.clients, pd.DataFrame([new_row])], ignore_index=True)
+                    st.success(f"تمت إضافة العميل {c_name} بنجاح.")
+                    st.rerun()
+
+            st.caption("يمكنك التعديل المباشر داخل الجدول:")
+            edited_clients = st.data_editor(st.session_state.clients, num_rows="dynamic", use_container_width=True, key="clients_editor")
+            if st.button("💾 حفظ التعديلات على العملاء"):
+                st.session_state.clients = edited_clients
+                st.success("تم حفظ التعديلات.")
+
+        with t2:
+            if not st.session_state.clients.empty:
+                sel_client = st.selectbox("اختر العميل لعرض كشف حسابه", st.session_state.clients["اسم العميل"].tolist())
+                c_vouchers = st.session_state.vouchers[st.session_state.vouchers["العميل"] == sel_client].copy()
+                
+                received = c_vouchers.loc[c_vouchers["النوع"] == "سند قبض", "المبلغ"].sum()
+                paid = c_vouchers.loc[c_vouchers["النوع"] == "سند صرف", "المبلغ"].sum()
+                c_debt_val = st.session_state.clients.loc[st.session_state.clients["اسم العميل"] == sel_client, "مبلغ المديونية للسداد"].sum()
+                
+                k1, k2, k3 = st.columns(3)
+                k1.metric("إجمالي المديونية المسجلة", f"{c_debt_val:,.2f} ر.س")
+                k2.metric("إجمالي المقبوضات من العميل", f"{received:,.2f} ر.س")
+                k3.metric("إجمالي المدفوعات للعميل / عنه", f"{paid:,.2f} ر.س")
+                
+                st.dataframe(c_vouchers, use_container_width=True, hide_index=True)
+            else:
+                st.info("لا يوجد عملاء مسجلون حالياً.")
+
+    # ------------------------------------------
+    # 4. سندات القبض والصرف (مع التعديل والحذف)
+    # ------------------------------------------
+    elif menu == "🧾 سندات القبض والصرف":
+        st.header("🧾 سندات القبض والصرف")
+        st.caption("يتم ترحيل كل سند تلقائياً إلى دفتر اليومية، الأستاذ العام، والقوائم المالية.")
+
+        acc_options = [f"{r['رقم الحساب']} - {r['اسم الحساب']}" for _, r in st.session_state.coa.iterrows()]
+        client_options = ["لا يوجد"] + st.session_state.clients["اسم العميل"].tolist()
+        partner_options = ["لا يوجد"] + st.session_state.partners["اسم الشريك"].tolist()
+
+        with st.expander("➕ إنشاء سند قبض أو صرف جديد", expanded=True):
+            vc1, vc2, vc3 = st.columns(3)
+            v_type = vc1.selectbox("نوع السند", ["سند قبض", "سند صرف"])
+            v_date = vc2.date_input("التاريخ", value=date.today())
+            v_amount = vc3.number_input("المبلغ (ر.س)", min_value=0.0, value=1000.0, step=100.0)
+            
+            vc4, vc5 = st.columns(2)
+            v_debit = vc4.selectbox("الحساب المدين (من حـ/)", acc_options, index=0)
+            v_credit = vc5.selectbox("الحساب الدائن (إلى حـ/)", acc_options, index=min(6, len(acc_options)-1))
+            
+            vc6, vc7 = st.columns(2)
+            v_client = vc6.selectbox("مرتبط بعميل (اختياري)", client_options)
+            v_partner = vc7.selectbox("مصروف مدفوع من شريك (اختياري)", partner_options)
+            v_desc = st.text_input("البيان / الوصف")
+
+            if st.button("💾 ترحيل وحفظ السند", type="primary"):
+                if v_amount <= 0:
+                    st.error("يجب أن يكون المبلغ أكبر من صفر.")
+                elif v_debit == v_credit:
+                    st.error("لا يمكن أن يكون الحساب المدين والدائن نفس الحساب.")
+                else:
+                    next_id = int(st.session_state.vouchers["رقم السند"].max() + 1) if not st.session_state.vouchers.empty else 1001
+                    new_v = {
+                        "رقم السند": next_id, "التاريخ": str(v_date), "النوع": v_type,
+                        "الحساب المدين": v_debit, "الحساب الدائن": v_credit,
+                        "المبلغ": v_amount, "العميل": v_client, "الشريك": v_partner, "البيان": v_desc
+                    }
+                    st.session_state.vouchers = pd.concat([st.session_state.vouchers, pd.DataFrame([new_v])], ignore_index=True)
+                    st.success(f"تم ترحيل السند رقم {next_id} بنجاح!")
+                    st.rerun()
+
+        st.subheader("سجل السندات (تعديل / حذف)")
+        st.caption("يمكنك تعديل القيم مباشرة في الجدول أو تحديد صف وحذفه، ثم الضغط على حفظ التعديلات.")
+        edited_vouchers = st.data_editor(
+            st.session_state.vouchers,
+            num_rows="dynamic",
+            use_container_width=True,
+            key="vouchers_editor"
+        )
+        if st.button("💾 حفظ تعديلات السندات"):
+            st.session_state.vouchers = edited_vouchers
+            st.success("تم تحديث السندات وإعادة احتساب اليومية والقوائم المالية.")
             st.rerun()
+
+    # ------------------------------------------
+    # 5. شجرة الحسابات والأرصدة الافتتاحية
+    # ------------------------------------------
+    elif menu == "🌳 شجرة الحسابات والأرصدة":
+        st.header("🌳 شجرة الحسابات والأرصدة الافتتاحية")
+        
+        with st.expander("➕ إضافة حساب جديد للشجرة"):
+            ac1, ac2, ac3, ac4 = st.columns(4)
+            a_code = ac1.text_input("رقم الحساب (مثال: 5104)")
+            a_name = ac2.text_input("اسم الحساب")
+            a_cat = ac3.selectbox("التصنيف الرئيسي", ["الأصول", "الخصوم", "حقوق الملكية", "الإيرادات", "المصروفات"])
+            a_open = ac4.number_input("الرصيد الافتتاحي", value=0.0, step=500.0)
+            if st.button("إضافة الحساب"):
+                if a_code and a_name:
+                    new_acc = {"رقم الحساب": a_code, "اسم الحساب": a_name, "التصنيف": a_cat, "الرصيد الافتتاحي": a_open}
+                    st.session_state.coa = pd.concat([st.session_state.coa, pd.DataFrame([new_acc])], ignore_index=True)
+                    st.success(f"تمت إضافة الحساب {a_code} - {a_name}.")
+                    st.rerun()
+                else:
+                    st.warning("أدخل رقم الحساب واسمه.")
+
+        st.caption("يمكنك تعديل **الأرصدة الافتتاحية** أو حذف/تعديل أي حساب مباشرة:")
+        edited_coa = st.data_editor(st.session_state.coa, num_rows="dynamic", use_container_width=True, key="coa_editor")
+        if st.button("💾 حفظ تغييرات شجرة الحسابات"):
+            st.session_state.coa = edited_coa
+            st.success("تم حفظ شجرة الحسابات والأرصدة الافتتاحية.")
+            st.rerun()
+
+    # ------------------------------------------
+    # 6. اليومية وميزان المراجعة
+    # ------------------------------------------
+    elif menu == "📘 اليومية وميزان المراجعة":
+        st.header("📘 دفتر اليومية وميزان المراجعة")
+        t_j, t_tb = st.tabs(["دفتر اليومية (القيد المزدوج)", "ميزان المراجعة"])
+        
+        with t_j:
+            je = compute_journal_entries()
+            st.dataframe(je, use_container_width=True, hide_index=True)
+            if not je.empty:
+                st.success(f"إجمالي المدين: **{je['مدين'].sum():,.2f}** | إجمالي الدائن: **{je['دائن'].sum():,.2f}**")
+        
+        with t_tb:
+            st.dataframe(tb, use_container_width=True, hide_index=True)
+            sum_dr = tb["رصيد ختامي مدين"].sum()
+            sum_cr = tb["رصيد ختامي دائن"].sum()
+            if abs(sum_dr - sum_cr) < 0.01:
+                st.success(f"✅ ميزان المراجعة متوازن! إجمالي المدين = {sum_dr:,.2f} | إجمالي الدائن = {sum_cr:,.2f}")
+            else:
+                st.warning(f"⚠️ فرق في الأرصدة الافتتاحية أو القيود: المدين = {sum_dr:,.2f} | الدائن = {sum_cr:,.2f}")
+
+    # ------------------------------------------
+    # 7. القوائم المالية
+    # ------------------------------------------
+    elif menu == "📑 القوائم المالية":
+        st.header("📑 القوائم المالية الختامية")
+        col1, col2 = st.columns(2)
+        
+        with col1:
+            st.subheader("قائمة الدخل (الأرباح والخسائر)")
+            rev_df = tb[tb["التصنيف"] == "الإيرادات"][["رقم الحساب", "اسم الحساب", "رصيد ختامي دائن"]]
+            exp_df = tb[tb["التصنيف"] == "المصروفات"][["رقم الحساب", "اسم الحساب", "رصيد ختامي مدين"]]
+            st.write("**الإيرادات:**")
+            st.dataframe(rev_df, use_container_width=True, hide_index=True)
+            st.write("**المصروفات:**")
+            st.dataframe(exp_df, use_container_width=True, hide_index=True)
+            st.metric("صافي الربح / الخسارة", f"{net_profit:,.2f} ر.س")
+            
+        with col2:
+            st.subheader("الميزانية العمومية")
+            assets = tb[tb["التصنيف"] == "الأصول"]["رصيد ختامي مدين"].sum() - tb[tb["التصنيف"] == "الأصول"]["رصيد ختامي دائن"].sum()
+            liab = tb[tb["التصنيف"] == "الخصوم"]["رصيد ختامي دائن"].sum() - tb[tb["التصنيف"] == "الخصوم"]["رصيد ختامي مدين"].sum()
+            equity = tb[tb["التصنيف"] == "حقوق الملكية"]["رصيد ختامي دائن"].sum() - tb[tb["التصنيف"] == "حقوق الملكية"]["رصيد ختامي مدين"].sum() + net_profit
+            
+            bs_summary = pd.DataFrame([
+                {"البند": "إجمالي الأصول", "المبلغ (ر.س)": assets},
+                {"البند": "إجمالي الخصوم (الالتزامات)", "المبلغ (ر.س)": liab},
+                {"البند": "حقوق الملكية (شامل صافي الربح)", "المبلغ (ر.س)": equity},
+                {"البند": "إجمالي الخصوم + حقوق الملكية", "المبلغ (ر.س)": liab + equity},
+            ])
+            st.dataframe(bs_summary, use_container_width=True, hide_index=True)
+
+    # ------------------------------------------
+    # 8. الشركاء والمصروفات والأرباح
+    # ------------------------------------------
+    elif menu == "🤝 الشركاء والمصروفات والأرباح":
+        st.header("🤝 تقرير الشركاء (رأس المال، المصروفات، وتوزيع الأرباح)")
+        
+        edited_partners = st.data_editor(st.session_state.partners, num_rows="dynamic", use_container_width=True, key="partners_editor")
+        if st.button("💾 حفظ بيانات الشركاء"):
+            st.session_state.partners = edited_partners
+            st.success("تم حفظ بيانات الشركاء.")
+
+        st.subheader("التقرير الختامي لتسوية الشركاء")
+        report_rows = []
+        for _, p in st.session_state.partners.iterrows():
+            p_name = p["اسم الشريك"]
+            pct = float(p["نسبة الشراكة %"])
+            cap = float(p["رأس المال المدفوع"])
+            
+            # المصروفات التي دفعها الشريك من ماله الخاص (سندات صرف مسجلة باسمه)
+            p_exp = st.session_state.vouchers[
+                (st.session_state.vouchers["النوع"] == "سند صرف") &
+                (st.session_state.vouchers["الشريك"] == p_name)
+            ]["المبلغ"].sum()
+            
+            profit_share = net_profit * (pct / 100.0)
+            total_due = profit_share + p_exp
+            
+            report_rows.append({
+                "اسم الشريك": p_name,
+                "نسبة الشراكة %": pct,
+                "رأس المال": cap,
+                "حصة الشريك من صافي الربح": round(profit_share, 2),
+                "مصروفات دفعها الشريك": round(p_exp, 2),
+                "إجمالي المستحق للشريك": round(total_due, 2)
+            })
+        
+        st.dataframe(pd.DataFrame(report_rows), use_container_width=True, hide_index=True)
+        st.caption("إجمالي المستحق للشركاء = (حصة الشريك من صافي الربح) + (المصروفات التي دفعها الشريك من حسابه الخاص).")
