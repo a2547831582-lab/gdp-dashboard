@@ -845,21 +845,28 @@ elif menu == "💰 الشركاء وروابط الدخول":
             p_share = p3.number_input("نسبة الأرباح %", min_value=0.0, max_value=100.0, value=50.0)
             p_cap = p4.number_input("رأس المال", min_value=0.0, value=50000.0)
             p_wd = st.number_input("مسحوبات سابقة", min_value=0.0, value=0.0)
-            if st.form_submit_button("➕ إضافة شريك"):
-                if p_name.strip():
+       if p_name.strip():
                     p_code = f"3101{len(tenant_data['partners'])+1:03d}"
-                    tenant_data["chart"][p_code] = {"name": f"رأس مال الشريك ({p_name.strip()})", "type": "حقوق ملكية", "balance_type": "دائن", "opening_balance": float(p_cap), "balance": float(p_cap)}
-partner_seed = f"{tenant_id}-{p_name}-{len(tenant_data['partners'])}".encode("utf-8")
- tok = f"P-{hashlib.sha256(partner_seed).hexdigest()[:8].upper()}"
-                    tenant_data["partners"].append({
-                        "name": p_name.strip(),
-                        "phone": p_phone.strip(),
-                        "acc_code": p_code,
-                        "share_pct": float(p_share),
-                        "capital": float(p_cap),
-                        "withdrawn": float(p_wd),
-                        "token": tok,
-                    })
+                    tenant_data["chart"][p_code] = {
+                        "name": f"رأس مال الشريك ({p_name.strip()})",
+                        "type": "حقوق ملكية",
+                        "balance_type": "دائن",
+                        "opening_balance": float(p_cap),
+                        "balance": float(p_cap),
+                    }
+                    partner_seed = f"{tenant_id}-{p_name}-{len(tenant_data['partners'])}".encode("utf-8")
+                    tok = f"P-{hashlib.sha256(partner_seed).hexdigest()[:8].upper()}"
+                    tenant_data["partners"].append(
+                        {
+                            "name": p_name.strip(),
+                            "phone": p_phone.strip(),
+                            "acc_code": p_code,
+                            "share_pct": float(p_share),
+                            "capital": float(p_cap),
+                            "withdrawn": float(p_wd),
+                            "token": tok,
+                        }
+                    )
     if tenant_data["partners"]:
         rev = sum(float(v.get("balance", 0.0)) for k, v in tenant_data["chart"].items() if k.startswith("4"))
         exp = sum(float(v.get("balance", 0.0)) for k, v in tenant_data["chart"].items() if k.startswith("5"))
