@@ -746,4 +746,4 @@ if st.session_state.current_tenant is None:
             chosen_t_id = st.selectbox("اختر الحساب / النسخة:", tenant_keys, format_func=lambda x: tenant_labels[x])
             chosen_t = st.session_state.tenants[chosen_t_id]
 
-            is
+        
