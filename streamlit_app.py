@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import io
+import json
 import os
 import re
 import urllib.parse
@@ -21,51 +22,46 @@ st.markdown(
     <style>
         .main, .stApp { direction: rtl; text-align: right; }
         .saas-header {
-            background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 60%, #1d4ed8 100%);
+            background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 55%, #0f766e 100%);
             color: #ffffff;
             padding: 22px 26px;
             border-radius: 14px;
             margin-bottom: 16px;
         }
         .smak-bar {
-            background: #f1f5f9;
-            border-right: 4px solid #1e3a8a;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-right: 5px solid #1e3a8a;
             padding: 10px 16px;
-            border-radius: 8px;
+            border-radius: 10px;
             margin-bottom: 14px;
             font-weight: 600;
             color: #0f172a;
         }
-        .metric-card, .plan-card {
+        .report-tile {
             background: #ffffff;
-            border: 1px solid #e2e8f0;
-            border-right: 4px solid #1e3a8a;
-            border-radius: 12px;
-            padding: 14px;
-            margin-bottom: 10px;
-        }
-        .receipt-box, .printable-report {
-            background: #ffffff;
-            color: #0f172a;
             border: 1px solid #cbd5e1;
+            border-top: 4px solid #1e3a8a;
             border-radius: 12px;
-            padding: 18px;
-            margin: 10px 0;
+            padding: 16px;
+            margin-bottom: 12px;
+            box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
         }
         .ai-panel {
-            background: #f8fafc;
-            border: 1px solid #cbd5e1;
-            border-right: 4px solid #0f766e;
-            border-radius: 10px;
-            padding: 14px;
-            line-height: 1.8;
+            background: #f0fdfa;
+            border: 1px solid #99f6e4;
+            border-right: 5px solid #0f766e;
+            border-radius: 12px;
+            padding: 16px;
+            line-height: 1.85;
+            color: #0f172a;
         }
         .barcode-box {
             background: #ffffff;
             border: 1px solid #cbd5e1;
-            border-radius: 8px;
-            padding: 10px 14px;
-            margin: 10px 0;
+            border-radius: 10px;
+            padding: 12px 16px;
+            margin: 12px 0;
             text-align: center;
         }
         @media print {
@@ -93,6 +89,15 @@ def hash_pass(raw: str) -> str:
 
 def normalize_arabic_digits(text: str) -> str:
     return str(text or "").translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
+
+
+def get_gemini_api_key() -> str:
+    try:
+        if "GEMINI_API_KEY" in st.secrets and str(st.secrets["GEMINI_API_KEY"]).strip():
+            return str(st.secrets["GEMINI_API_KEY"]).strip()
+    except Exception:
+        pass
+    return os.environ.get("GEMINI_API_KEY", "").strip()
 
 
 def base_daman_chart() -> dict:
@@ -133,8 +138,8 @@ def get_license_status(t_data: dict) -> tuple[bool, str]:
     exp_d = parse_date_safe(t_data.get("expiry_date", str(date.today())))
     days_left = (exp_d - date.today()).days
     if days_left < 0:
-        return False, f"انتهت فترة النسخة التجريبية بتاريخ {exp_d} (منذ {abs(days_left)} يوم)"
-    return True, f"نسخة تجريبية نشطة — متبقي {days_left} يوم (تنتهي في {exp_d})"
+        return False, f"انتهت فترة النسخة التجريبية بتاريخ {exp_d}"
+    return True, f"نسخة تجريبية نشطة — متبقي {days_left} يوم"
 
 
 def ensure_tenant_defaults(t_data: dict) -> dict:
@@ -217,29 +222,47 @@ def rebuild_tenant_accounting(t_data: dict) -> None:
 
 
 # ==========================================
-# باركود موحّد بصري (SVG)
+# باركود موحّد شامل لجميع التغييرات
 # ==========================================
+def compute_changes_fingerprint(tenant_id: str, t_data: dict) -> str:
+    payload = {
+        "tenant_id": tenant_id,
+        "name": t_data.get("name"),
+        "chart_count": len(t_data.get("chart", {})),
+        "clients_count": len(t_data.get("clients", {}) if isinstance(t_data.get("clients"), dict) else t_data.get("clients", [])),
+        "partners_count": len(t_data.get("partners", [])),
+        "vouchers_count": len(t_data.get("vouchers", [])),
+        "journal_count": len(t_data.get("journal", [])),
+        "total_debt": sum(float(c.get("total_debt", 0.0)) for c in t_data.get("clients", [])),
+        "total_vouchers": sum(float(v.get("amount", 0.0)) for v in t_data.get("vouchers", [])),
+    }
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:12].upper()
+
+
 def build_barcode_svg(code_val: str) -> str:
     digest = hashlib.sha256(code_val.encode("utf-8")).hexdigest()
-    bits = "".join(f"{int(ch, 16):04b}" for ch in digest[:16])
+    bits = "".join(f"{int(ch, 16):04b}" for ch in digest[:20])
     x = 8
     rects = []
     for bit in bits:
-        w = 3 if bit == "1" else 1.5
+        w = 3.0 if bit == "1" else 1.4
         if bit == "1":
-            rects.append(f"<rect x='{x:.1f}' y='6' width='{w:.1f}' height='38' fill='#0f172a'/>")
-        x += w + 1.5
-    total_w = max(180, int(x + 8))
-    return f"<svg width='{total_w}' height='48' viewBox='0 0 {total_w} 48' xmlns='http://www.w3.org/2000/svg'>{''.join(rects)}</svg>"
+            rects.append(f"<rect x='{x:.1f}' y='6' width='{w:.1f}' height='40' fill='#0f172a'/>")
+        x += w + 1.4
+    total_w = max(220, int(x + 8))
+    return f"<svg width='{total_w}' height='52' viewBox='0 0 {total_w} 52' xmlns='http://www.w3.org/2000/svg'>{''.join(rects)}</svg>"
 
 
-def render_barcode_block(tenant_id: str, doc_type: str, ref_id: str, label: str) -> None:
-    code_val = f"{tenant_id}|{doc_type}|{ref_id}".upper()
+def render_unified_change_barcode(tenant_id: str, t_data: dict, doc_type: str = "ALL_CHANGES", ref_id: str = "SYNC") -> str:
+    fp = compute_changes_fingerprint(tenant_id, t_data)
+    code_val = f"SADAD|{tenant_id}|{doc_type}|{ref_id}|CHG-{fp}".upper()
     svg = build_barcode_svg(code_val)
     st.markdown(
-        f"<div class='barcode-box'><div style='font-size:12px;color:#475569;margin-bottom:4px;'>{label}</div>{svg}<div style='font-family:monospace;font-size:12px;color:#0f172a;'>{code_val}</div></div>",
+        f"<div class='barcode-box'><div style='font-size:12px;color:#334155;font-weight:700;margin-bottom:4px;'>الباركود الموحّد الشامل لجميع التغييرات</div>{svg}<div style='font-family:monospace;font-size:12px;color:#0f172a;'>{code_val}</div></div>",
         unsafe_allow_html=True,
     )
+    return code_val
 
 
 def render_signature_block(left_label: str, right_label: str) -> None:
@@ -248,22 +271,21 @@ def render_signature_block(left_label: str, right_label: str) -> None:
     c2.markdown(f"<div style='border-top:1px dashed #94a3b8;padding-top:6px;text-align:center;'>{right_label}</div>", unsafe_allow_html=True)
 
 
-def render_print_actions(key_prefix: str, title: str, company_name: str, tenant_id: str, doc_type: str, ref_id: str, body_html: str, plain_text: str) -> None:
-    code_val = f"{tenant_id}|{doc_type}|{ref_id}".upper()
-    svg = build_barcode_svg(code_val)
+def render_print_actions(key_prefix: str, title: str, company_name: str, barcode_val: str, body_html: str, plain_text: str) -> None:
+    svg = build_barcode_svg(barcode_val)
     html_doc = (
         f"<html dir='rtl' lang='ar'><head><meta charset='utf-8'><title>{title}</title>"
         f"<style>body{{font-family:Tahoma,Arial,sans-serif;padding:24px;color:#0f172a;}}h2{{color:#1e3a8a;}}"
         f"table{{width:100%;border-collapse:collapse;}}th,td{{border:1px solid #cbd5e1;padding:6px;text-align:right;}}</style></head>"
-        f"<body><h2>{company_name} — {title}</h2><div>{svg}<br><small>{code_val}</small></div><hr>{body_html}</body></html>"
+        f"<body><h2>{company_name} — {title}</h2><div>{svg}<br><small>{barcode_val}</small></div><hr>{body_html}</body></html>"
     )
     d1, d2 = st.columns(2)
-    d1.download_button("🖨️ تحميل للطباعة (HTML)", data=html_doc.encode("utf-8-sig"), file_name=f"{key_prefix}_{ref_id}.html", mime="text/html", key=f"dl_html_{key_prefix}")
-    d2.download_button("📄 تحميل نصي (TXT)", data=plain_text.encode("utf-8-sig"), file_name=f"{key_prefix}_{ref_id}.txt", mime="text/plain", key=f"dl_txt_{key_prefix}")
+    d1.download_button("🖨️ تحميل للطباعة (HTML)", data=html_doc.encode("utf-8-sig"), file_name=f"{key_prefix}.html", mime="text/html", key=f"dl_html_{key_prefix}")
+    d2.download_button("📄 تحميل نصي (TXT)", data=plain_text.encode("utf-8-sig"), file_name=f"{key_prefix}.txt", mime="text/plain", key=f"dl_txt_{key_prefix}")
 
 
 # ==========================================
-# قراءة المرفقات واستخراج المؤشرات
+# قراءة المرفقات واستخراج البيانات
 # ==========================================
 def extract_text_from_upload(uploaded_file) -> tuple[str, str]:
     name = (uploaded_file.name or "").lower()
@@ -285,8 +307,17 @@ def extract_text_from_upload(uploaded_file) -> tuple[str, str]:
                 return txt, "pypdf"
         except Exception:
             pass
-        return "", "PDF مصور — الصق النص في الحقل المخصص"
-    return "", "صورة — الصق النص في الحقل المخصص"
+        try:
+            import pdfplumber
+
+            with pdfplumber.open(io.BytesIO(raw)) as pdf:
+                txt = normalize_arabic_digits("\n".join(p.extract_text() or "" for p in pdf.pages).strip())
+                if txt:
+                    return txt, "pdfplumber"
+        except Exception:
+            pass
+        return "", "PDF مصور بدون طبقة نصية — الصق النص أو الأرقام يدوياً"
+    return "", "صورة — الصق النص أو الأرقام يدوياً"
 
 
 def _to_float_num(s: str) -> float:
@@ -298,13 +329,17 @@ def parse_doc_metrics(text: str) -> dict:
     out = {}
     if not norm.strip():
         return out
-    m_name = re.search(r"(?:الاسم|الموظف|العميل)\s*[:：\-]?\s*([^\n\r]{3,45})", norm)
-    if m_name:
-        out["client_name"] = m_name.group(1).strip()
+    for pat in [
+        r"(?:الاسم|اسم الموظف|اسم العميل|المستفيد)\s*[:：\-]?\s*([^\n\r]{3,45})",
+    ]:
+        m = re.search(pat, norm)
+        if m:
+            out["client_name"] = m.group(1).strip()
+            break
     m_phone = re.search(r"(?:05\d{8}|9665\d{8})", norm)
     if m_phone:
         out["phone"] = m_phone.group(0)
-    m_basic = re.search(r"(?:الراتب الأساسي|الاساسي)\s*[:：\-]?\s*([0-9]+(?:\.[0-9]+)?)", norm)
+    m_basic = re.search(r"(?:الراتب الأساسي|الاساسي|الراتب)\s*[:：\-]?\s*([0-9]+(?:\.[0-9]+)?)", norm)
     if m_basic:
         out["basic_salary"] = _to_float_num(m_basic.group(1))
     m_allow = re.search(r"(?:البدلات|بدل سكن|بدل نقل)\s*[:：\-]?\s*([0-9]+(?:\.[0-9]+)?)", norm)
@@ -318,11 +353,61 @@ def parse_doc_metrics(text: str) -> dict:
     return out
 
 
-def calculate_entity_offer(entity_name: str, tot_inc: float, tot_commit: float, has_real_estate: bool, tenure_months: int, custom_apr: float | None = None, is_retiree: bool = False) -> dict:
+# ==========================================
+# الذكاء الاصطناعي (Gemini الحي + احتياطي ذكي)
+# ==========================================
+def ai_synthesize_analysis(mode: str, tenant_data: dict, payload: dict) -> tuple[str, str]:
+    api_key = get_gemini_api_key()
+    rev = sum(float(v.get("balance", 0.0)) for k, v in tenant_data["chart"].items() if k.startswith("4"))
+    exp = sum(float(v.get("balance", 0.0)) for k, v in tenant_data["chart"].items() if k.startswith("5"))
+    summary_ctx = (
+        f"المنشأة: {tenant_data['name']}, العملاء: {len(tenant_data['clients'])}, "
+        f"السندات: {len(tenant_data['vouchers'])}, الإيرادات: {rev:,.2f}, المصروفات: {exp:,.2f}"
+    )
+
+    if api_key:
+        try:
+            import google.generativeai as genai
+
+            genai.configure(api_key=api_key)
+            model = genai.GenerativeModel("gemini-2.5-flash")
+            prompt = f"أنت مستشار مالي ومحاسبي عربي. السياق: {summary_ctx}. المطلوب ({mode}): {json.dumps(payload, ensure_ascii=False)}"
+            resp = model.generate_content(prompt)
+            if getattr(resp, "text", None):
+                return resp.text.strip(), "Gemini API (مباشر)"
+        except Exception as e:
+            fallback_note = f" (تنبيه اتصال Gemini: {e})"
+    else:
+        fallback_note = ""
+
+    if mode == "eligibility":
+        offer = payload.get("offer", {})
+        client_name = payload.get("client_name", "العميل")
+        tot_inc = float(payload.get("tot_inc", 0.0))
+        tot_commit = float(payload.get("tot_commit", 0.0))
+        dbr = (tot_commit / tot_inc * 100.0) if tot_inc > 0 else 0.0
+        txt = (
+            f"تحليل الأهلية للعميل ({client_name}) لدى {offer.get('الجهة', '')}:\n"
+            f"- الأهلية: {offer.get('الأهلية', '')} | نسبة الاستقطاع: {dbr:.1f}%\n"
+            f"- القسط المتاح: {float(offer.get('القسط الشهري المتاح', 0.0)):,.2f} | صافي النازل: {float(offer.get('صافي النازل للعميل', 0.0)):,.2f}\n"
+            f"- المرفقات: {payload.get('docs_summary', '')}\n"
+            + ("- تنبيه: يوجد مؤشر تعثر في تقرير ملم." if payload.get("has_default") else "- لا يوجد تعثر مسجل.")
+        )
+        return txt, f"محرك التحليل الذكي المدمج{fallback_note}"
+
+    return (
+        f"تقرير {mode} — {tenant_data['name']}:\n"
+        f"- الإيرادات: {rev:,.2f} | المصروفات: {exp:,.2f} | الصافي: {rev - exp:,.2f}\n"
+        f"- عدد السندات: {len(tenant_data.get('vouchers', []))}",
+        f"محرك التحليل الذكي المدمج{fallback_note}",
+    )
+
+
+def calculate_entity_offer(entity_name: str, tot_inc: float, tot_commit: float, has_real_estate: bool, tenure_months: int, is_retiree: bool = False) -> dict:
     cfg = FINANCE_ENTITIES[entity_name]
     dbr_cap = 0.25 if is_retiree else (cfg["max_dbr_mortgage"] if has_real_estate else cfg["max_dbr_consumer"])
     avail = max(0.0, tot_inc * dbr_cap - tot_commit)
-    apr = float(cfg["base_apr"] if custom_apr is None else custom_apr)
+    apr = float(cfg["base_apr"])
     r = (apr / 100.0) / 12.0
     principal = avail * tenure_months if (r == 0 or avail <= 0) else avail * ((1 - (1 + r) ** (-tenure_months)) / r)
     total_repayment = avail * tenure_months
@@ -338,36 +423,68 @@ def calculate_entity_offer(entity_name: str, tot_inc: float, tot_commit: float, 
     }
 
 
-def ai_synthesize_analysis(mode: str, tenant_data: dict, payload: dict) -> tuple[str, str]:
-    has_key = bool(os.environ.get("GEMINI_API_KEY", "").strip())
-    if mode == "eligibility":
-        offer = payload.get("offer", {})
-        client_name = payload.get("client_name", "العميل")
-        tot_inc = float(payload.get("tot_inc", 0.0))
-        tot_commit = float(payload.get("tot_commit", 0.0))
-        dbr_pct = (tot_commit / tot_inc * 100.0) if tot_inc > 0 else 0.0
-        txt = (
-            f"ملخص دراسة الأهلية للعميل ({client_name}) لدى {offer.get('الجهة', '')}:\n"
-            f"- الحالة: {offer.get('الأهلية', '')} | نسبة الاستقطاع: {dbr_pct:.1f}%\n"
-            f"- القسط المتاح: {float(offer.get('القسط الشهري المتاح', 0.0)):,.2f} | صافي النازل: {float(offer.get('صافي النازل للعميل', 0.0)):,.2f}\n"
-            f"- المرفقات: {payload.get('docs_summary', '')}\n"
-            + ("- تنبيه: يوجد تعثر مسجل في المرفقات." if payload.get("has_default") else "- لا يوجد تعثر مسجل.")
-        )
-        return txt, ("تحليل مدمج (أضف GEMINI_API_KEY للتحليل الحي)" if not has_key else "تحليل مدمج جاهز")
-    rev = sum(float(v.get("balance", 0.0)) for k, v in tenant_data["chart"].items() if k.startswith("4"))
-    exp = sum(float(v.get("balance", 0.0)) for k, v in tenant_data["chart"].items() if k.startswith("5"))
-    return f"تقرير {mode} — {tenant_data['name']}:\n- الإيرادات: {rev:,.2f}\n- المصروفات: {exp:,.2f}\n- الصافي: {rev - exp:,.2f}", "تحليل محاسبي تلقائي"
+# ==========================================
+# بناء جداول التقارير الخمسة للإدارة
+# ==========================================
+def build_admin_reports(t_data: dict, cur: str) -> dict[str, pd.DataFrame]:
+    clients = t_data.get("clients", [])
+    vouchers = t_data.get("vouchers", [])
+    partners = t_data.get("partners", [])
+    journal = t_data.get("journal", [])
+
+    debts_df = pd.DataFrame(
+        [
+            {
+                "العميل": c.get("name", ""),
+                "إجمالي الدين": float(c.get("total_debt", 0.0)),
+                "المسدد": float(c.get("paid", 0.0)),
+                "المتبقي": float(c.get("remaining", 0.0)),
+                "العملة": cur,
+            }
+            for c in clients
+        ]
+    ) if clients else pd.DataFrame(columns=["العميل", "إجمالي الدين", "المسدد", "المتبقي", "العملة"])
+
+    rev = sum(float(v.get("balance", 0.0)) for k, v in t_data["chart"].items() if k.startswith("4"))
+    exp = sum(float(v.get("balance", 0.0)) for k, v in t_data["chart"].items() if k.startswith("5"))
+    net_profit = rev - exp
+    shares_df = pd.DataFrame(
+        [
+            {
+                "الشريك": p.get("name", ""),
+                "النسبة %": float(p.get("share_pct", 0.0)),
+                "رأس المال": float(p.get("capital", 0.0)),
+                "حصة الربح المقدرة": round(net_profit * float(p.get("share_pct", 0.0)) / 100.0, 2),
+                "المسحوبات": float(p.get("withdrawn", 0.0)),
+            }
+            for p in partners
+        ]
+    ) if partners else pd.DataFrame(columns=["الشريك", "النسبة %", "رأس المال", "حصة الربح المقدرة", "المسحوبات"])
+
+    expenses_df = pd.DataFrame(
+        [v for v in vouchers if v.get("type") == "سند صرف"]
+    ) if any(v.get("type") == "سند صرف" for v in vouchers) else pd.DataFrame(columns=["id", "date", "client", "amount", "notes"])
+
+    customers_df = pd.DataFrame(clients) if clients else pd.DataFrame(columns=["id", "name", "phone", "total_debt", "remaining"])
+    all_tx_df = pd.DataFrame(journal if journal else vouchers) if (journal or vouchers) else pd.DataFrame(columns=["date", "type", "amount", "notes"])
+
+    return {
+        "debts": debts_df,
+        "shares": shares_df,
+        "expenses": expenses_df,
+        "customers": customers_df,
+        "all_tx": all_tx_df,
+    }
 
 
 # ==========================================
-# تهيئة الجلسة
+# تهيئة الحالة العامة
 # ==========================================
 if "saas_initialized" not in st.session_state:
     st.session_state.saas_initialized = True
     st.session_state.current_tenant = None
     st.session_state.user_role = None
     st.session_state.logged_user_name = None
-    st.session_state.eligibility_records = []
     st.session_state.pending_client_draft = None
     st.session_state.tenants = {
         "daman_office": ensure_tenant_defaults({
@@ -393,74 +510,43 @@ if "saas_initialized" not in st.session_state:
             "expiry_date": str(date.today() + timedelta(days=14)),
             "clients": [{"id": "C001", "name": "عميل معاينة 1", "acc_code": "1103001", "phone": "0501112233", "total_debt": 60000.0, "paid": 10000.0, "remaining": 50000.0, "commission_rate": 10.0, "due_date": str(date.today() + timedelta(days=2)), "status": "نشط"}],
             "employees": [{"id": "EMP01", "name": "موظف معاينة", "email": "emp@sadad.sa", "password": "123", "role": "مسؤول تحصيل", "comm_type": "مبلغ مقطوع", "comm_val": 1.0, "comm_pct": 0.0, "total_earned_comm": 0.0}],
-            "non_employees": [{"name": "وسيط خارجي (غير موظف)", "phone": "0552223344", "fixed_comm": 1.0}],
             "partners": [
                 {"name": "شريك أول", "phone": "0503334455", "acc_code": "3101001", "share_pct": 50.0, "capital": 105000.0, "withdrawn": 0.0},
                 {"name": "شريك ثاني", "phone": "0504445566", "acc_code": "3101001", "share_pct": 50.0, "capital": 105000.0, "withdrawn": 0.0},
             ],
-            "vouchers": [{"id": "REC-001", "date": str(date.today()), "type": "سند قبض", "client": "عميل معاينة 1", "amount": 10000.0, "payment_method": "البنك", "bank_acc": "1102001", "employee": "موظف معاينة", "partner_exp": "", "emp_comm": 1.0, "total_deal_comm": 5.0, "rem_for_partners": 4.0, "net_to_partners": 9999.0, "notes": "دفعة معاينة", "posted": True}],
+            "vouchers": [{"id": "REC-001", "date": str(date.today()), "type": "سند قبض", "client": "عميل معاينة 1", "amount": 10000.0, "payment_method": "البنك", "bank_acc": "1102001", "employee": "موظف معاينة", "notes": "دفعة معاينة", "posted": True}],
         }),
     }
     rebuild_tenant_accounting(st.session_state.tenants["preview_demo"])
 
 st.session_state.setdefault("pending_client_draft", None)
-st.session_state.setdefault("active_menu", "📊 لوحة التحكم")
+st.session_state.setdefault("active_menu", "🛡️ شاشة الإدارة والتقارير")
 
 # ==========================================
 # شاشة الدخول
 # ==========================================
 if st.session_state.current_tenant is None:
-    st.markdown('<div class="saas-header"><h1>منصة سداد السحابية المتكاملة 💼</h1><p>النسخة الموحّدة — شجرة الحسابات، السندات، العملاء، الشركاء، والتمويل</p></div>', unsafe_allow_html=True)
-    tab_login, tab_buyers_ctrl, tab_register, tab_pricing = st.tabs(["🔐 تسجيل الدخول", "🎛️ إعدادات المشترين", "✨ تسجيل مشتري جديد", "💳 الباقات"])
-    with tab_login:
-        t_keys = list(st.session_state.tenants.keys())
-        sel_t = st.selectbox("اختر الحساب:", t_keys, format_func=lambda k: st.session_state.tenants[k]["name"])
-        t_obj = ensure_tenant_defaults(st.session_state.tenants[sel_t])
-        ok_lic, lic_txt = get_license_status(t_obj)
-        st.info(lic_txt)
-        role_sel = st.selectbox("الصلاحية:", ["إدارة", "محاسب (تحكم وإدخال كامل)", "شريك (اطلاع وتقارير)", "موظف تحصيل"])
-        em = st.text_input("البريد الإلكتروني", value=t_obj["accountant_email"] if "محاسب" in role_sel else t_obj["admin_email"])
-        pw = st.text_input("كلمة المرور", type="password", value="123" if role_sel == "موظف تحصيل" else "123456")
-        if st.button("دخول المنصة 🔓"):
-            ok_admin = em.strip() == t_obj["admin_email"] and t_obj["password_hash"] == hash_pass(pw)
-            ok_acc = em.strip() == t_obj["accountant_email"] and pw == t_obj["accountant_pass"]
-            ok_partner = "شريك" in role_sel and pw == "123456"
-            ok_emp = any(e.get("email") == em.strip() and e.get("password") == pw for e in t_obj.get("employees", []))
-            if ok_admin or ok_acc or ok_partner or ok_emp:
-                st.session_state.current_tenant = sel_t
-                st.session_state.user_role = role_sel
-                st.session_state.logged_user_name = em.strip() or t_obj["name"]
-                st.rerun()
-            else:
-                st.error("بيانات الدخول غير صحيحة.")
-    with tab_buyers_ctrl:
-        b_keys = list(st.session_state.tenants.keys())
-        sel_b = st.selectbox("اختر المشتري:", b_keys, key="b_ctrl_sel")
-        b_obj = ensure_tenant_defaults(st.session_state.tenants[sel_b])
-        with st.form("ctrl_form"):
-            b_name = st.text_input("اسم المكتب", value=b_obj["name"])
-            b_ed = st.selectbox("نوع النسخة", ["تجريبية", "أصلية"], index=1 if b_obj["edition_type"] == "أصلية" else 0)
-            b_exp = st.date_input("تاريخ الانتهاء", value=parse_date_safe(b_obj["expiry_date"]))
-            if st.form_submit_button("حفظ"):
-                b_obj["name"] = b_name.strip() or b_obj["name"]
-                b_obj["edition_type"] = b_ed
-                b_obj["expiry_date"] = str(b_exp)
-                st.rerun()
-    with tab_register:
-        with st.form("reg_form"):
-            r_name = st.text_input("اسم المكتب الجديد")
-            r_email = st.text_input("البريد الإلكتروني")
-            r_pass = st.text_input("كلمة المرور", type="password")
-            if st.form_submit_button("إنشاء الحساب"):
-                if r_name and r_email and r_pass:
-                    new_id = f"buyer_{len(st.session_state.tenants) + 1}"
-                    st.session_state.tenants[new_id] = ensure_tenant_defaults({"name": r_name.strip(), "admin_email": r_email.strip(), "password_hash": hash_pass(r_pass)})
-                    st.session_state.current_tenant = new_id
-                    st.session_state.user_role = "إدارة"
-                    st.session_state.logged_user_name = r_name.strip()
-                    st.rerun()
-    with tab_pricing:
-        st.markdown('<div class="plan-card"><h3>الباقة المتقدمة</h3><p>مستخدمون غير محدودين، شجرة حسابات، سندات، شركاء، ودراسة تمويل.</p></div>', unsafe_allow_html=True)
+    st.markdown('<div class="saas-header"><h1>منصة سداد السحابية المتكاملة 💼</h1><p>الإصدار الشامل الموحّد — إدارة التقارير، شجرة الحسابات، السندات، العملاء، الشركاء، والتمويل</p></div>', unsafe_allow_html=True)
+    t_keys = list(st.session_state.tenants.keys())
+    sel_t = st.selectbox("اختر الحساب:", t_keys, format_func=lambda k: st.session_state.tenants[k]["name"])
+    t_obj = ensure_tenant_defaults(st.session_state.tenants[sel_t])
+    _, lic_txt = get_license_status(t_obj)
+    st.info(lic_txt)
+    role_sel = st.selectbox("الصلاحية:", ["إدارة", "محاسب (تحكم وإدخال كامل)", "شريك (اطلاع وتقارير)", "موظف تحصيل"])
+    em = st.text_input("البريد الإلكتروني", value=t_obj["accountant_email"] if "محاسب" in role_sel else t_obj["admin_email"])
+    pw = st.text_input("كلمة المرور", type="password", value="123" if role_sel == "موظف تحصيل" else "123456")
+    if st.button("دخول المنصة 🔓"):
+        ok_admin = em.strip() == t_obj["admin_email"] and t_obj["password_hash"] == hash_pass(pw)
+        ok_acc = em.strip() == t_obj["accountant_email"] and pw == t_obj["accountant_pass"]
+        ok_partner = "شريك" in role_sel and pw == "123456"
+        ok_emp = any(e.get("email") == em.strip() and e.get("password") == pw for e in t_obj.get("employees", []))
+        if ok_admin or ok_acc or ok_partner or ok_emp:
+            st.session_state.current_tenant = sel_t
+            st.session_state.user_role = role_sel
+            st.session_state.logged_user_name = em.strip() or t_obj["name"]
+            st.rerun()
+        else:
+            st.error("بيانات الدخول غير صحيحة.")
     st.stop()
 
 # ==========================================
@@ -473,13 +559,14 @@ role = st.session_state.user_role or "إدارة"
 _, lic_note = get_license_status(tenant_data)
 
 menu_items = [
+    "🛡️ شاشة الإدارة والتقارير",
     "📊 لوحة التحكم",
     "🌳 شجرة الحسابات",
     "📝 سندات القبض والصرف",
     "👥 إدارة العملاء والديون",
     "💳 دراسة التمويل والالتزامات",
     "💰 توزيع أرباح الشركاء",
-    "📈 التقارير المالية الختامية",
+    "🤖 مساعد الذكاء الاصطناعي",
 ]
 
 with st.sidebar:
@@ -491,16 +578,71 @@ with st.sidebar:
         st.rerun()
     menu = st.radio("القائمة:", menu_items, key="active_menu")
 
-st.markdown(f"<div class='smak-bar'>{tenant_data['name']} | {lic_note}</div>", unsafe_allow_html=True)
+    st.markdown("---")
+    backup_json = json.dumps(tenant_data, ensure_ascii=False, indent=2).encode("utf-8")
+    st.download_button("💾 نسخة احتياطية (JSON)", data=backup_json, file_name=f"backup_{tenant_id}.json", mime="application/json")
+    up_backup = st.file_uploader("استعادة نسخة (JSON)", type=["json"], key="restore_json")
+    if up_backup is not None and st.button("استعادة الآن"):
+        try:
+            restored = ensure_tenant_defaults(json.loads(up_backup.getvalue().decode("utf-8")))
+            st.session_state.tenants[tenant_id] = restored
+            rebuild_tenant_accounting(st.session_state.tenants[tenant_id])
+            st.success("تمت الاستعادة.")
+            st.rerun()
+        except Exception as e:
+            st.error(f"خطأ في الاستعادة: {e}")
 
-if menu == "📊 لوحة التحكم":
+st.markdown(f"<div class='smak-bar'>{tenant_data['name']} | {lic_note} | AI: {'مفعّل' if get_gemini_api_key() else 'احتياطي ذكي'}</div>", unsafe_allow_html=True)
+
+if menu == "🛡️ شاشة الإدارة والتقارير":
+    st.title("🛡️ شاشة الإدارة — مربعات تحميل واعتماد التقارير")
+    reports = build_admin_reports(tenant_data, cur)
+
+    tiles = [
+        ("debts", "📉 تقرير الديون", "debt_report"),
+        ("shares", "🥧 تقرير الحصص", "shares_report"),
+        ("expenses", "💸 تقرير المصروفات", "expenses_report"),
+        ("customers", "👥 تقرير العملاء", "customers_report"),
+        ("all_tx", "📚 تقرير شامل جميع الحركات", "all_transactions_report"),
+    ]
+
+    for i in range(0, len(tiles), 2):
+        cols = st.columns(2)
+        for j, col in enumerate(cols):
+            if i + j >= len(tiles):
+                break
+            key_r, title_r, fname = tiles[i + j]
+            df_r = reports[key_r]
+            with col:
+                st.markdown(f"<div class='report-tile'><h4>{title_r}</h4><small>عدد السجلات: {len(df_r)}</small></div>", unsafe_allow_html=True)
+                st.dataframe(df_r, use_container_width=True, height=180)
+                c_dl1, c_dl2 = st.columns(2)
+                c_dl1.download_button(
+                    f"⬇️ تحميل {title_r} (CSV)",
+                    data=df_r.to_csv(index=False).encode("utf-8-sig"),
+                    file_name=f"{fname}.csv",
+                    mime="text/csv",
+                    key=f"adm_csv_{key_r}",
+                )
+                c_dl2.download_button(
+                    f"🖨️ طباعة {title_r} (HTML)",
+                    data=df_r.to_html(index=False).encode("utf-8-sig"),
+                    file_name=f"{fname}.html",
+                    mime="text/html",
+                    key=f"adm_html_{key_r}",
+                )
+
+    barcode_val = render_unified_change_barcode(tenant_id, tenant_data, "ADMIN_CENTER", str(date.today()))
+    render_signature_block("المحاسب المالي", "اعتماد الإدارة العامة")
+
+elif menu == "📊 لوحة التحكم":
     st.title("📊 لوحة التحكم")
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("العملاء", len(tenant_data["clients"]))
     c2.metric("السندات", len(tenant_data["vouchers"]))
     c3.metric("الحسابات", len(tenant_data["chart"]))
     c4.metric("الشركاء", len(tenant_data["partners"]))
-    render_barcode_block(tenant_id, "DASHBOARD", str(date.today()), "الباركود الموحّد للمنشأة")
+    render_unified_change_barcode(tenant_id, tenant_data, "DASHBOARD", str(date.today()))
     if tenant_data["vouchers"]:
         st.dataframe(pd.DataFrame(tenant_data["vouchers"]), use_container_width=True)
 
@@ -521,13 +663,14 @@ elif menu == "🌳 شجرة الحسابات":
                 st.rerun()
     rows = [{"الرمز": k, "اسم الحساب": v["name"], "التصنيف": v["type"], "الطبيعة": v["balance_type"], "الرصيد الافتتاحي": v.get("opening_balance", 0.0), "الرصيد الحالي": v.get("balance", 0.0)} for k, v in tenant_data["chart"].items()]
     st.dataframe(pd.DataFrame(rows), use_container_width=True)
+    render_unified_change_barcode(tenant_id, tenant_data, "CHART", str(date.today()))
 
 elif menu == "📝 سندات القبض والصرف":
     st.title("📝 سندات القبض والصرف")
     t1, t2, t3 = st.tabs(["💵 سند قبض", "💸 سند صرف", "📋 السجل والطباعة"])
     with t1:
         if not tenant_data["clients"]:
-            st.warning("لا يوجد عملاء مسجلون بعد في هذا المكتب. أضف عميلاً أولاً من (إدارة العملاء والديون).")
+            st.warning("لا يوجد عملاء مسجلون بعد. أضف عميلاً أولاً من (إدارة العملاء والديون).")
         else:
             with st.form("rec_form"):
                 c_sel = st.selectbox("العميل", [c["name"] for c in tenant_data["clients"]])
@@ -557,17 +700,17 @@ elif menu == "📝 سندات القبض والصرف":
         if tenant_data["vouchers"]:
             df_v = pd.DataFrame(tenant_data["vouchers"])
             st.dataframe(df_v, use_container_width=True)
-            sel_v = st.selectbox("اختر سنداً للباركود والطباعة:", [v["id"] for v in tenant_data["vouchers"]])
-            v_obj = next(v for v in tenant_data["vouchers"] if v["id"] == sel_v)
-            render_barcode_block(tenant_id, "VOUCHER", str(v_obj["id"]), "الباركود الموحّد للسند")
+            barcode_val = render_unified_change_barcode(tenant_id, tenant_data, "VOUCHERS", str(date.today()))
             render_signature_block("توقيع المحاسب", "اعتماد المدير")
-            render_print_actions("vouch", f"سند {sel_v}", tenant_data["name"], tenant_id, "VOUCHER", str(sel_v), df_v.to_html(index=False), df_v.to_string(index=False))
+            render_print_actions("vouch", "سندات القبض والصرف", tenant_data["name"], barcode_val, df_v.to_html(index=False), df_v.to_string(index=False))
         else:
             st.info("لا توجد سندات مسجلة حتى الآن.")
 
 elif menu == "👥 إدارة العملاء والديون":
     st.title("👥 إدارة العملاء والديون")
     draft = st.session_state.get("pending_client_draft") or {}
+    if draft:
+        st.success(f"تم استلام بيانات منتقاة من تعريف الراتب: {draft.get('name', '')}")
     with st.form("c_form"):
         cn = st.text_input("اسم العميل", value=draft.get("name", ""))
         cp = st.text_input("رقم الجوال", value=draft.get("phone", "0500000000"))
@@ -583,6 +726,7 @@ elif menu == "👥 إدارة العملاء والديون":
                 st.rerun()
     if tenant_data["clients"]:
         st.dataframe(pd.DataFrame(tenant_data["clients"]), use_container_width=True)
+    render_unified_change_barcode(tenant_id, tenant_data, "CLIENTS", str(date.today()))
 
 elif menu == "💳 دراسة التمويل والالتزامات":
     st.title("💳 دراسة التمويل والالتزامات")
@@ -590,16 +734,20 @@ elif menu == "💳 دراسة التمويل والالتزامات":
     f_sal = u1.file_uploader("تعريف راتب", type=["pdf", "png", "jpg", "jpeg", "txt", "csv"], key="u_sal")
     f_elm = u2.file_uploader("تقرير ملم (ELM)", type=["pdf", "png", "jpg", "jpeg", "txt", "csv"], key="u_elm")
 
-    parts, names = [], []
+    parts, names, logs = [], [], []
     for tag, f_obj in [("تعريف الراتب", f_sal), ("تقرير ملم", f_elm)]:
         if f_obj is not None:
             names.append(f"{tag}: {f_obj.name}")
-            txt, _ = extract_text_from_upload(f_obj)
+            txt, method = extract_text_from_upload(f_obj)
+            logs.append(f"{tag}: {method}")
             if txt.strip():
                 parts.append(txt)
 
+    if logs:
+        st.caption("حالة القراءة: " + " | ".join(logs))
+
     st.session_state.setdefault("elig_paste", "")
-    paste_txt = st.text_area("نص إضافي من تعريف الراتب أو تقرير ملم:", key="elig_paste", height=80)
+    paste_txt = st.text_area("نص تعريف الراتب أو تقرير ملم (يُستخدم تلقائياً إذا كان PDF مصوراً):", key="elig_paste", height=85)
     if paste_txt.strip():
         parts.append(normalize_arabic_digits(paste_txt.strip()))
 
@@ -612,8 +760,8 @@ elif menu == "💳 دراسة التمويل والالتزامات":
     st.session_state.setdefault("elig_car", 1295.0)
     st.session_state.setdefault("elig_default", False)
 
-    b_col1, b_col2 = st.columns(2)
-    if b_col1.button("🔄 تحديث بيانات العميل من المرفقات"):
+    b1, b2 = st.columns(2)
+    if b1.button("🔄 انتقاء وتحديث بيانات العميل من المرفقات"):
         if parsed.get("client_name"):
             st.session_state["elig_name"] = parsed["client_name"]
         if parsed.get("phone"):
@@ -645,7 +793,7 @@ elif menu == "💳 دراسة التمويل والالتزامات":
         real_estate = st.checkbox("تمويل عقاري")
         retiree = st.checkbox("متقاعد")
 
-    if b_col2.button("➡️ تحويل البيانات إلى شاشة تسجيل العملاء"):
+    if b2.button("➡️ تحويل البيانات إلى شاشة تسجيل العملاء"):
         st.session_state.pending_client_draft = {
             "name": client_name,
             "phone": client_phone,
@@ -663,21 +811,22 @@ elif menu == "💳 دراسة التمويل والالتزامات":
     ai_txt, lbl = ai_synthesize_analysis("eligibility", tenant_data, {"client_name": client_name, "offer": offer, "tot_inc": basic + allow, "tot_commit": bank_loan + car_loan, "docs_summary": ", ".join(names) or "بدون مرفقات", "has_default": has_default})
     st.caption(lbl)
     st.markdown(f"<div class='ai-panel'>{ai_txt.replace(chr(10), '<br>')}</div>", unsafe_allow_html=True)
-    render_barcode_block(tenant_id, "ELIGIBILITY", client_name, "الباركود الموحّد لدراسة الأهلية")
-    render_print_actions("elig", f"أهلية {client_name}", tenant_data["name"], tenant_id, "ELIGIBILITY", client_name, ai_txt.replace(chr(10), "<br>"), ai_txt)
+    barcode_val = render_unified_change_barcode(tenant_id, tenant_data, "ELIGIBILITY", client_name)
+    render_print_actions("elig", f"أهلية {client_name}", tenant_data["name"], barcode_val, ai_txt.replace(chr(10), "<br>"), ai_txt)
 
 elif menu == "💰 توزيع أرباح الشركاء":
     st.title("💰 توزيع أرباح الشركاء")
     if tenant_data["partners"]:
         st.dataframe(pd.DataFrame(tenant_data["partners"]), use_container_width=True)
-        render_barcode_block(tenant_id, "PARTNERS", str(date.today()), "الباركود الموحّد لتقرير الشركاء")
     else:
         st.info("لا يوجد شركاء مضافون.")
+    render_unified_change_barcode(tenant_id, tenant_data, "PARTNERS", str(date.today()))
 
-elif menu == "📈 التقارير المالية الختامية":
-    st.title("📈 التقارير المالية الختامية")
-    txt, _ = ai_synthesize_analysis("reports", tenant_data, {})
-    st.markdown(f"<div class='printable-report'>{txt.replace(chr(10), '<br>')}</div>", unsafe_allow_html=True)
-    render_barcode_block(tenant_id, "FINAL", str(date.today()), "الباركود الموحّد للتقارير الختامية")
-    render_signature_block("المحاسب", "المدير العام")
-    render_print_actions("fin", "التقارير الختامية", tenant_data["name"], tenant_id, "FINAL", str(date.today()), txt.replace(chr(10), "<br>"), txt)
+elif menu == "🤖 مساعد الذكاء الاصطناعي":
+    st.title("🤖 مساعد الذكاء الاصطناعي المالي والمحاسبي")
+    q = st.text_area("اكتب سؤالك أو طلب التحليل:")
+    if st.button("تحليل الآن"):
+        txt, lbl = ai_synthesize_analysis("admin_query", tenant_data, {"question": q})
+        st.caption(lbl)
+        st.markdown(f"<div class='ai-panel'>{txt.replace(chr(10), '<br>')}</div>", unsafe_allow_html=True)
+    render_unified_change_barcode(tenant_id, tenant_data, "AI", str(date.today()))
