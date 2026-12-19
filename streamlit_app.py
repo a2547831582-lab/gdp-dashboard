@@ -735,15 +735,54 @@ if st.session_state.current_tenant is None:
     )
 
     with tab_login:
-        col_l, _ = st.columns([1, 1])
-        with col_l:
-            st.subheader("تسجيل الدخول الآمن")
-            tenant_keys = list(st.session_state.tenants.keys())
-            tenant_labels = {
-                k: f"{st.session_state.tenants[k]['name']} [{st.session_state.tenants[k].get('edition_type', 'أصلية')}]"
-                for k in tenant_keys
-            }
-            chosen_t_id = st.selectbox("اختر الحساب / النسخة:", tenant_keys, format_func=lambda x: tenant_labels[x])
-            chosen_t = st.session_state.tenants[chosen_t_id]
+        st.subheader("تسجيل الدخول الآمن")
+        tenant_keys = list(st.session_state.tenants.keys())
+        tenant_labels = {
+            k: f"{st.session_state.tenants[k]['name']} [{st.session_state.tenants[k].get('edition_type', 'أصلية')}]"
+            for k in tenant_keys
+        }
+        chosen_t_id = st.selectbox("اختر الحساب / النسخة:", tenant_keys, format_func=lambda x: tenant_labels[x])
+        chosen_t = st.session_state.tenants[chosen_t_id]
 
+        is_valid_lic, lic_msg = get_license_status(chosen_t)
+        if is_valid_lic:
+            st.info(f"📌 حالة النسخة: **{lic_msg}**")
+        else:
+            st.error(f"⛔ {lic_msg} — يمكنك مد الفترة أو تحويلها لأصلية من تبويب (إعدادات المشترين والنسخة التجريبية).")
+
+        user_type = st.selectbox(
+            "نوع الحساب / الصلاحية:",
+            ["إدارة", "محاسب (تحكم وإدخال كامل)", "شريك (اطلاع وتقارير)", "موظف تحصيل"],
+        )
+        default_em = (
+            chosen_t["admin_email"]
+            if user_type != "محاسب (تحكم وإدخال كامل)"
+            else chosen_t.get("accountant_email", chosen_t["admin_email"])
+        )
+        if user_type == "موظف تحصيل" and chosen_t.get("employees"):
+            default_em = chosen_t["employees"][0].get("email", default_em)
+
+        login_email = st.text_input("البريد الإلكتروني", value=default_em)
+        login_pass = st.text_input(
+            "كلمة المرور", type="password", value="123" if user_type == "موظف تحصيل" else "123456"
+        )
+
+        if st.button("دخول المنصة 🔓"):
+            if not is_valid_lic and "إدارة" not in user_type:
+                st.error("انتهت صلاحية النسخة التجريبية لهذا الحساب.")
+            else:
+                ok_admin = login_email == chosen_t["admin_email"] and chosen_t["password_hash"] == hash_pass(login_pass)
+                ok_acc = login_email == chosen_t.get("accountant_email") and login_pass == chosen_t.get("accountant_pass")
+                ok_partner = "شريك" in user_type and login_pass == "123456"
+                ok_emp = any(
+                    e.get("email") == login_email and e.get("password") == login_pass
+                    for e in chosen_t.get("employees", [])
+                )
+                if ok_admin or ok_acc or ok_partner or ok_emp:
+                    st.session_state.current_tenant = chosen_t_id
+                    st.session_state.user_role = user_type
+                    st.session_state.logged_user_name = login_email or chosen_t["name"]
+                    st.rerun()
+                else:
+                    st.error("بيانات الدخول غير صحيحة!")
         
