@@ -1,944 +1,461 @@
 import base64
 import hashlib
 import html
-import io
 import json
 import urllib.parse
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 import pandas as pd
 import streamlit as st
 
-# ==============================================================================
-# 1. إعدادات الصفحة والهوية البصرية (مستوحاة من برامج المحاسبة الكلاسيكية)
-# ==============================================================================
 st.set_page_config(
-    page_title="سداد | نظام المحاسبة وتسوية المديونيات",
+    page_title="مكتب ضمان السداد لتحصيل الديون",
     page_icon="📊",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-APP_VERSION = "3.4-UNIFIED"
 DEFAULT_CURRENCY = "ر.س"
 
-CUSTOM_CSS = """
+CSS = """
 <style>
     @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap');
-
-    html, body, [class*="css"] {
-        font-family: 'Cairo', sans-serif;
-        direction: rtl;
-        text-align: right;
+    html, body, [class*="css"] { font-family: 'Cairo', sans-serif; direction: rtl; text-align: right; }
+    .stApp { background: #f3f5f8; }
+    .office-header {
+        background: #ffffff;
+        border: 1px solid #d7dee7;
+        border-right: 6px solid #0f2942;
+        border-radius: 10px;
+        padding: 16px 22px;
+        margin-bottom: 14px;
     }
-    .stApp {
-        background-color: #f4f6f9;
-    }
-    .brand-banner {
-        background: linear-gradient(135deg, #0f2942 0%, #1b4965 100%);
-        color: #ffffff;
-        padding: 18px 24px;
-        border-radius: 12px;
-        border-right: 6px solid #d4af37;
-        margin-bottom: 16px;
-        box-shadow: 0 4px 14px rgba(15, 41, 66, 0.12);
-    }
-    .kpi-card {
+    .kpi {
         background: #ffffff;
         border: 1px solid #dce3ec;
-        border-top: 4px solid #1b4965;
-        border-radius: 10px;
-        padding: 14px 16px;
-        margin-bottom: 10px;
+        border-top: 3px solid #1b4965;
+        border-radius: 8px;
+        padding: 12px 14px;
     }
-    .kpi-title {
-        font-size: 13px;
-        color: #52606d;
-        font-weight: 600;
-    }
-    .kpi-value {
-        font-size: 22px;
-        color: #0f2942;
-        font-weight: 800;
-        margin-top: 4px;
-    }
-    .kpi-sub {
-        font-size: 12px;
-        color: #7b8794;
-        margin-top: 2px;
-    }
-    .print-box {
+    .kpi-lbl { font-size: 12px; color: #52606d; font-weight: 700; }
+    .kpi-val { font-size: 21px; color: #0f2942; font-weight: 800; margin-top: 4px; }
+    .print-sheet {
         background: #ffffff;
         color: #111827;
         border: 1px solid #cbd5e1;
-        padding: 20px;
         border-radius: 8px;
+        padding: 20px;
     }
     @media print {
-        [data-testid="stSidebar"], .stButton, .stDownloadButton, header, footer {
-            display: none !important;
-        }
-        .stApp {
-            background: #ffffff !important;
-        }
+        [data-testid="stSidebar"], .stButton, .stDownloadButton, header, footer { display: none !important; }
+        .stApp { background: #ffffff !important; }
     }
 </style>
 """
-st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
+st.markdown(CSS, unsafe_allow_html=True)
 
-# ==============================================================================
-# 2. دليل البنوك والجهات التمويلية السعودية (حدود DBR والرسوم)
-# ==============================================================================
-SAUDI_FINANCE_ENTITIES = {
-    "مصرف الراجحي": {
-        "category": "بنك تجاري",
-        "max_dbr_gov": 0.45,
-        "max_dbr_private": 0.3333,
-        "min_salary": 4000.0,
-        "apr": 4.25,
-        "max_months": 60,
-        "admin_fee_pct": 1.0,
-        "admin_fee_cap": 5000.0,
-    },
-    "البنك الأهلي السعودي (SNB)": {
-        "category": "بنك تجاري",
-        "max_dbr_gov": 0.45,
-        "max_dbr_private": 0.3333,
-        "min_salary": 5000.0,
-        "apr": 4.45,
-        "max_months": 60,
-        "admin_fee_pct": 1.0,
-        "admin_fee_cap": 5000.0,
-    },
-    "بنك الرياض": {
-        "category": "بنك تجاري",
-        "max_dbr_gov": 0.45,
-        "max_dbr_private": 0.3333,
-        "min_salary": 5000.0,
-        "apr": 4.65,
-        "max_months": 60,
-        "admin_fee_pct": 1.0,
-        "admin_fee_cap": 5000.0,
-    },
-    "بنك البلاد": {
-        "category": "بنك تجاري",
-        "max_dbr_gov": 0.45,
-        "max_dbr_private": 0.3333,
-        "min_salary": 4500.0,
-        "apr": 4.35,
-        "max_months": 60,
-        "admin_fee_pct": 1.0,
-        "admin_fee_cap": 5000.0,
-    },
-    "مصرف الإنماء": {
-        "category": "بنك تجاري",
-        "max_dbr_gov": 0.45,
-        "max_dbr_private": 0.3333,
-        "min_salary": 4500.0,
-        "apr": 4.40,
-        "max_months": 60,
-        "admin_fee_pct": 1.0,
-        "admin_fee_cap": 5000.0,
-    },
-    "البنك السعودي الفرنسي": {
-        "category": "بنك تجاري",
-        "max_dbr_gov": 0.45,
-        "max_dbr_private": 0.3333,
-        "min_salary": 6000.0,
-        "apr": 4.75,
-        "max_months": 60,
-        "admin_fee_pct": 1.0,
-        "admin_fee_cap": 5000.0,
-    },
-    "سلفة للتمويل": {
-        "category": "شركة تمويل",
-        "max_dbr_gov": 0.45,
-        "max_dbr_private": 0.3333,
-        "min_salary": 4000.0,
-        "apr": 8.90,
-        "max_months": 36,
-        "admin_fee_pct": 1.0,
-        "admin_fee_cap": 5000.0,
-    },
-    "تمويل الأولى": {
-        "category": "شركة تمويل",
-        "max_dbr_gov": 0.45,
-        "max_dbr_private": 0.3333,
-        "min_salary": 5000.0,
-        "apr": 7.95,
-        "max_months": 48,
-        "admin_fee_pct": 1.0,
-        "admin_fee_cap": 5000.0,
-    },
+SAUDI_ENTITIES = {
+    "مصرف الراجحي": {"cat": "بنك", "gov_dbr": 0.45, "priv_dbr": 0.3333, "min_sal": 4000.0, "apr": 4.25, "max_m": 60},
+    "البنك الأهلي السعودي": {"cat": "بنك", "gov_dbr": 0.45, "priv_dbr": 0.3333, "min_sal": 5000.0, "apr": 4.45, "max_m": 60},
+    "بنك الرياض": {"cat": "بنك", "gov_dbr": 0.45, "priv_dbr": 0.3333, "min_sal": 5000.0, "apr": 4.65, "max_m": 60},
+    "مصرف الإنماء": {"cat": "بنك", "gov_dbr": 0.45, "priv_dbr": 0.3333, "min_sal": 4500.0, "apr": 4.40, "max_m": 60},
+    "تمويل الأولى": {"cat": "تمويل", "gov_dbr": 0.45, "priv_dbr": 0.3333, "min_sal": 5000.0, "apr": 7.95, "max_m": 48},
+    "سلفة": {"cat": "تمويل", "gov_dbr": 0.45, "priv_dbr": 0.3333, "min_sal": 4000.0, "apr": 8.90, "max_m": 36},
 }
 
 DEFAULT_CHART = {
-    "1101": {"name": "الصندوق الرئيسي", "type": "أصول", "balance_type": "مدين", "opening_balance": 50000.0, "balance": 50000.0},
-    "1102": {"name": "البنك / شبكة مدى", "type": "أصول", "balance_type": "مدين", "opening_balance": 120000.0, "balance": 120000.0},
+    "1101": {"name": "الصندوق الرئيسي", "type": "أصول", "balance_type": "مدين", "opening_balance": 30000.0, "balance": 30000.0},
+    "1102": {"name": "البنك / الشبكة", "type": "أصول", "balance_type": "مدين", "opening_balance": 120000.0, "balance": 120000.0},
     "1201": {"name": "ذمم العملاء (المديونيات)", "type": "أصول", "balance_type": "مدين", "opening_balance": 0.0, "balance": 0.0},
     "2101": {"name": "دائنون / جهات تمويلية", "type": "خصوم", "balance_type": "دائن", "opening_balance": 0.0, "balance": 0.0},
-    "3100": {"name": "رأس المال التأسيسي", "type": "حقوق ملكية", "balance_type": "دائن", "opening_balance": 170000.0, "balance": 170000.0},
-    "4101": {"name": "إيرادات أتعاب التسوية", "type": "إيرادات", "balance_type": "دائن", "opening_balance": 0.0, "balance": 0.0},
-    "4102": {"name": "إيرادات عمولات التحصيل", "type": "إيرادات", "balance_type": "دائن", "opening_balance": 0.0, "balance": 0.0},
-    "5101": {"name": "مصروفات رواتب وأجور", "type": "مصروفات", "balance_type": "مدين", "opening_balance": 0.0, "balance": 0.0},
-    "5102": {"name": "مصروفات إيجار ومرافق", "type": "مصروفات", "balance_type": "مدين", "opening_balance": 0.0, "balance": 0.0},
-    "5103": {"name": "مصروفات تشغيلية وشركاء", "type": "مصروفات", "balance_type": "مدين", "opening_balance": 0.0, "balance": 0.0},
+    "3100": {"name": "رأس المال التأسيسي", "type": "حقوق ملكية", "balance_type": "دائن", "opening_balance": 150000.0, "balance": 150000.0},
+    "4101": {"name": "إيرادات أتعاب التحصيل والتسوية", "type": "إيرادات", "balance_type": "دائن", "opening_balance": 0.0, "balance": 0.0},
+    "5101": {"name": "مصروفات رواتب وعمولات محصلين", "type": "مصروفات", "balance_type": "مدين", "opening_balance": 0.0, "balance": 0.0},
+    "5102": {"name": "مصروفات إيجار وتشغيل", "type": "مصروفات", "balance_type": "مدين", "opening_balance": 0.0, "balance": 0.0},
 }
 
 
-# ==============================================================================
-# 3. دوال التهيئة والمحاسبة والترخيص
-# ==============================================================================
-def make_tenant_template(
-    tenant_id: str,
-    company_name: str,
-    plan: str = "trial",
-    days_valid: int = 30,
-    accountant_user: str = "acc1",
-    accountant_pass: str = "1234",
-) -> dict:
-    expiry = (date.today() + timedelta(days=days_valid)).isoformat()
+def make_office(office_id: str, name: str, plan: str = "trial", days: int = 30) -> dict:
     chart = {k: dict(v) for k, v in DEFAULT_CHART.items()}
+    partners = [
+        {"name": "الشريك الأول", "phone": "0501111111", "acc_code": "3101001", "share_pct": 40.0, "capital": 60000.0, "withdrawn": 0.0, "token": "P-DAM01"},
+        {"name": "الشريك الثاني", "phone": "0502222222", "acc_code": "3101002", "share_pct": 30.0, "capital": 45000.0, "withdrawn": 0.0, "token": "P-DAM02"},
+        {"name": "الشريك الثالث", "phone": "0503333333", "acc_code": "3101003", "share_pct": 30.0, "capital": 45000.0, "withdrawn": 0.0, "token": "P-DAM03"},
+    ]
+    for p in partners:
+        chart[p["acc_code"]] = {
+            "name": f"رأس مال الشريك ({p['name']})",
+            "type": "حقوق ملكية",
+            "balance_type": "دائن",
+            "opening_balance": p["capital"],
+            "balance": p["capital"],
+        }
     return {
-        "tenant_id": tenant_id,
-        "license": {
-            "plan": plan,  # trial | full
-            "active": True,
-            "expiry_date": expiry,
-        },
+        "office_id": office_id,
+        "license": {"plan": plan, "active": True, "expiry_date": (date.today() + timedelta(days=days)).isoformat()},
         "company": {
-            "name": company_name,
-            "cr_number": "1010998877",
-            "address": "الرياض - طريق الملك فهد",
+            "name": name,
+            "cr_number": "1010887766",
+            "address": "الرياض - حي العليا",
             "phone": "0500000000",
-            "email": "info@sadad-sa.com",
+            "email": "accounts@daman-sadad.sa",
             "logo_b64": "",
-            "accountant_user": accountant_user,
-            "accountant_pass": accountant_pass,
+            "accountant_user": "acc",
+            "accountant_pass": "1234",
         },
         "chart": chart,
         "clients": [
             {
-                "id": "CL-1001",
-                "name": "عبدالله محمد القحطاني",
-                "phone": "0551112233",
+                "code": "CL-001",
+                "name": "سالم فهد الدوسري",
+                "phone": "0554443322",
                 "sector": "حكومي",
-                "salary": 14500.0,
-                "existing_installment": 2800.0,
-                "total_debt": 95000.0,
-                "paid": 20000.0,
-                "remaining": 75000.0,
-                "status": "قيد التسوية",
+                "salary": 15000.0,
+                "existing_installment": 2500.0,
+                "total_debt": 120000.0,
+                "paid": 30000.0,
+                "remaining": 90000.0,
+                "commission_pct": 10.0,
+                "status": "تحت التحصيل",
             }
         ],
-        "partners": [
-            {
-                "name": "الشريك الأول",
-                "phone": "0501111111",
-                "acc_code": "3101001",
-                "share_pct": 50.0,
-                "capital": 100000.0,
-                "withdrawn": 0.0,
-                "token": "P-DEMO1001",
-            },
-            {
-                "name": "الشريك الثاني",
-                "phone": "0502222222",
-                "acc_code": "3101002",
-                "share_pct": 50.0,
-                "capital": 70000.0,
-                "withdrawn": 0.0,
-                "token": "P-DEMO1002",
-            },
-        ],
+        "partners": partners,
         "vouchers": [],
         "journal": [],
     }
 
 
-def init_store() -> dict:
-    if "store" not in st.session_state:
-        demo_tenant = make_tenant_template(
-            tenant_id="OFFICE-01",
-            company_name="مكتب ضمان السداد للتسويات المالية",
-            plan="full",
-            days_valid=365,
-        )
-        demo_tenant["chart"]["3101001"] = {
-            "name": "رأس مال الشريك (الشريك الأول)",
-            "type": "حقوق ملكية",
-            "balance_type": "دائن",
-            "opening_balance": 100000.0,
-            "balance": 100000.0,
+def init_db() -> dict:
+    if "dam_db" not in st.session_state:
+        st.session_state.dam_db = {
+            "admin_pass": "admin123",
+            "offices": {"DAMAN-01": make_office("DAMAN-01", "مكتب ضمان السداد لتحصيل الديون", plan="full", days=365)},
         }
-        demo_tenant["chart"]["3101002"] = {
-            "name": "رأس مال الشريك (الشريك الثاني)",
-            "type": "حقوق ملكية",
-            "balance_type": "دائن",
-            "opening_balance": 70000.0,
-            "balance": 70000.0,
-        }
-        st.session_state.store = {
-            "master_admin_pass": "admin123",
-            "tenants": {
-                "OFFICE-01": demo_tenant,
-            },
-        }
-    return st.session_state.store
+    return st.session_state.dam_db
 
 
-def rebuild_tenant_accounting(t_data: dict) -> None:
-    chart = t_data.setdefault("chart", {k: dict(v) for k, v in DEFAULT_CHART.items()})
-    for code, acc in chart.items():
+def rebuild_ledger(office: dict) -> None:
+    chart = office.setdefault("chart", {k: dict(v) for k, v in DEFAULT_CHART.items()})
+    for acc in chart.values():
         acc["balance"] = float(acc.get("opening_balance", 0.0))
 
     journal = []
-    for idx, v in enumerate(t_data.get("vouchers", []), start=1):
+    for i, v in enumerate(office.get("vouchers", []), start=1):
         amt = float(v.get("amount", 0.0))
         dr = str(v.get("debit_acc", "")).strip()
         cr = str(v.get("credit_acc", "")).strip()
-        v_no = v.get("voucher_no") or f"JV-{idx:04d}"
-        v_date = v.get("date", date.today().isoformat())
-        desc = v.get("desc", "")
-
         if dr in chart:
-            acc = chart[dr]
-            acc["balance"] = acc["balance"] + amt if acc.get("balance_type") == "مدين" else acc["balance"] - amt
+            a = chart[dr]
+            a["balance"] = a["balance"] + amt if a.get("balance_type") == "مدين" else a["balance"] - amt
         if cr in chart:
-            acc = chart[cr]
-            acc["balance"] = acc["balance"] + amt if acc.get("balance_type") == "دائن" else acc["balance"] - amt
-
+            a = chart[cr]
+            a["balance"] = a["balance"] + amt if a.get("balance_type") == "دائن" else a["balance"] - amt
         journal.append(
             {
-                "قيد": v_no,
-                "التاريخ": v_date,
+                "رقم القيد": v.get("voucher_no", f"JV-{i:04d}"),
+                "التاريخ": v.get("date", date.today().isoformat()),
                 "النوع": v.get("type", "قيد"),
                 "مدين": dr,
                 "دائن": cr,
                 "المبلغ": round(amt, 2),
-                "البيان": desc,
+                "البيان": v.get("desc", ""),
             }
         )
-    t_data["journal"] = journal
+    office["journal"] = journal
 
 
-def is_license_valid(t_data: dict) -> tuple[bool, str]:
-    lic = t_data.get("license", {})
-    if not lic.get("active", True):
-        return False, "الترخيص موقوف من الإدارة."
-    exp_str = lic.get("expiry_date")
-    if exp_str:
-        try:
-            exp_date = date.fromisoformat(exp_str)
-            if date.today() > exp_date:
-                return False, f"انتهت صلاحية الترخيص بتاريخ {exp_str}."
-        except ValueError:
-            pass
-    plan_label = "نسخة كاملة" if lic.get("plan") == "full" else "نسخة تجريبية"
-    return True, f"{plan_label} — سارية حتى {exp_str or 'غير محدد'}"
+def partner_link(office_id: str, token: str) -> str:
+    base = st.secrets.get("APP_BASE_URL", "https://gdp-dashboard.streamlit.app")
+    q = urllib.parse.urlencode({"tenant": office_id, "role": "partner", "token": token})
+    return f"{base}/?{q}"
 
 
-def build_partner_portal_link(t_data: dict, tenant_id: str, token: str) -> str:
-    base_url = st.secrets.get("APP_BASE_URL", "https://gdp-dashboard.streamlit.app")
-    query = urllib.parse.urlencode({"tenant": tenant_id, "role": "partner", "token": token})
-    return f"{base_url}/?{query}"
-
-
-def generate_barcode_svg(value: str) -> str:
-    digest = hashlib.sha256(value.encode("utf-8")).hexdigest()
-    bars = []
-    x = 8
-    for ch in digest[:32]:
-        w = 2 if int(ch, 16) % 2 == 0 else 4
-        bars.append(f'<rect x="{x}" y="6" width="{w}" height="44" fill="#0f2942"/>')
-        x += w + 2
-    safe_txt = html.escape(value)
-    return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{x + 12}" height="72" style="background:#fff;border:1px solid #cbd5e1;border-radius:6px;">'
-        f'{"".join(bars)}'
-        f'<text x="{(x + 12) // 2}" y="66" font-size="11" text-anchor="middle" fill="#1e293b" font-family="monospace">{safe_txt}</text>'
-        f"</svg>"
-    )
-
-
-def calc_financing_eligibility(
-    entity_name: str,
-    sector: str,
-    salary: float,
-    other_income: float,
-    existing_installment: float,
-    desired_months: int,
-) -> dict:
-    cfg = SAUDI_FINANCE_ENTITIES[entity_name]
-    tot_inc = max(0.0, float(salary) + float(other_income))
-    dbr_cap = cfg["max_dbr_gov"] if sector == "حكومي" else cfg["max_dbr_private"]
-    max_installment = tot_inc * dbr_cap
-    avail = max(0.0, max_installment - float(existing_installment))
-
-    months = max(1, min(int(desired_months), int(cfg["max_months"])))
-    annual_rate = float(cfg["apr"]) / 100.0
-    monthly_rate = annual_rate / 12.0
-
-    if monthly_rate > 0:
-        factor = (1.0 - (1.0 + monthly_rate) ** (-months)) / monthly_rate
-    else:
-        factor = float(months)
-
-    principal = avail * factor
-    admin_fee = min(principal * (cfg["admin_fee_pct"] / 100.0), cfg["admin_fee_cap"])
-    total_repayment = avail * months
-    meets_salary = tot_inc >= float(cfg.get("min_salary", 0.0))
-
-    if avail > 0 and meets_salary:
-        status = "مؤهل مبدئياً"
-    elif avail > 0:
-        status = "غير مكتمل (الحد الأدنى للراتب)"
-    else:
-        status = "غير مؤهل حالياً"
-
-    return {
-        "الجهة": entity_name,
-        "الفئة": cfg["category"],
-        "الأهلية": status,
-        "النسبة السنوية %": round(cfg["apr"], 2),
-        "الحد الأقصى للقسط": round(max_installment, 2),
-        "القسط الشهري المتاح": round(avail, 2),
-        "صافي النازل للعميل": round(max(0.0, principal - admin_fee), 2),
-        "إجمالي الربح": round(max(0.0, total_repayment - principal), 2),
-        "إجمالي السداد": round(total_repayment, 2),
-    }
-
-
-def build_admin_reports(t_data: dict, cur: str) -> dict[str, pd.DataFrame]:
-    clients = t_data.get("clients", [])
-    vouchers = t_data.get("vouchers", [])
-    partners = t_data.get("partners", [])
-    journal = t_data.get("journal", [])
-
-    debts_df = (
-        pd.DataFrame(
-            [
-                {
-                    "العميل": c.get("name", ""),
-                    "إجمالي الدين": float(c.get("total_debt", 0.0)),
-                    "المسدد": float(c.get("paid", 0.0)),
-                    "المتبقي": float(c.get("remaining", 0.0)),
-                    "العملة": cur,
-                }
-                for c in clients
-            ]
-        )
-        if clients
-        else pd.DataFrame(columns=["العميل", "إجمالي الدين", "المسدد", "المتبقي", "العملة"])
-    )
-
-    chart = t_data.get("chart", {})
+def compute_profit_and_shares(office: dict) -> tuple[float, float, float, list[dict]]:
+    chart = office.get("chart", {})
     rev = sum(float(v.get("balance", 0.0)) for k, v in chart.items() if str(k).startswith("4"))
     exp = sum(float(v.get("balance", 0.0)) for k, v in chart.items() if str(k).startswith("5"))
-    net_profit = rev - exp
-
-    shares_df = (
-        pd.DataFrame(
-            [
-                {
-                    "الشريك": p.get("name", ""),
-                    "النسبة %": float(p.get("share_pct", 0.0)),
-                    "رأس المال": float(p.get("capital", 0.0)),
-                    "حصة الربح": round(net_profit * float(p.get("share_pct", 0.0)) / 100.0, 2),
-                    "المسحوبات": float(p.get("withdrawn", 0.0)),
-                }
-                for p in partners
-            ]
+    net = rev - exp
+    rows = []
+    for p in office.get("partners", []):
+        share = float(p.get("share_pct", 0.0))
+        cap = float(p.get("capital", 0.0))
+        wd = float(p.get("withdrawn", 0.0))
+        paid_exp = sum(
+            float(v.get("amount", 0.0))
+            for v in office.get("vouchers", [])
+            if v.get("type") == "سند صرف" and v.get("partner_exp") == p.get("name")
         )
-        if partners
-        else pd.DataFrame(columns=["الشريك", "النسبة %", "رأس المال", "حصة الربح", "المسحوبات"])
-    )
-
-    vouchers_df = (
-        pd.DataFrame(vouchers)
-        if vouchers
-        else pd.DataFrame(columns=["voucher_no", "date", "type", "debit_acc", "credit_acc", "amount", "desc"])
-    )
-    journal_df = (
-        pd.DataFrame(journal)
-        if journal
-        else pd.DataFrame(columns=["قيد", "التاريخ", "النوع", "مدين", "دائن", "المبلغ", "البيان"])
-    )
-
-    return {
-        "debts": debts_df,
-        "shares": shares_df,
-        "vouchers": vouchers_df,
-        "journal": journal_df,
-    }
+        profit_amt = net * share / 100.0
+        due = profit_amt + paid_exp - wd
+        rows.append(
+            {
+                "الشريك": p["name"],
+                "الجوال": p.get("phone", ""),
+                "النسبة %": round(share, 2),
+                "رأس المال": round(cap, 2),
+                "حصة الربح": round(profit_amt, 2),
+                "مصروفات دفعها": round(paid_exp, 2),
+                "المسحوبات": round(wd, 2),
+                "صافي المستحق": round(due, 2),
+                "الرمز": p.get("token", ""),
+                "رابط الدخول": partner_link(office["office_id"], p.get("token", "")),
+            }
+        )
+    return rev, exp, net, rows
 
 
-def render_printable_report(title: str, company: dict, df: pd.DataFrame, cur: str) -> None:
-    safe_title = html.escape(title)
-    safe_company = html.escape(company.get("name", ""))
-    safe_cr = html.escape(company.get("cr_number", ""))
-    safe_phone = html.escape(company.get("phone", ""))
-    table_html = df.to_html(index=False, border=1) if not df.empty else "<p>لا توجد بيانات للعرض.</p>"
-
-    report_html = f"""
-    <div class="print-box">
-        <div style="display:flex;justify-content:space-between;border-bottom:2px solid #0f2942;padding-bottom:10px;margin-bottom:14px;">
+def print_report(title: str, company: dict, df: pd.DataFrame) -> None:
+    table_html = df.to_html(index=False, border=1) if not df.empty else "<p>لا توجد بيانات.</p>"
+    sheet = f"""
+    <div class="print-sheet">
+        <div style="display:flex;justify-content:space-between;border-bottom:2px solid #0f2942;padding-bottom:8px;margin-bottom:12px;">
             <div>
-                <h3 style="margin:0;color:#0f2942;">{safe_company}</h3>
-                <div style="font-size:12px;color:#475569;">سجل تجاري: {safe_cr} | هاتف: {safe_phone}</div>
+                <h3 style="margin:0;color:#0f2942;">{html.escape(company.get('name', ''))}</h3>
+                <div style="font-size:12px;color:#475569;">س.ت: {html.escape(company.get('cr_number', ''))} | هاتف: {html.escape(company.get('phone', ''))}</div>
             </div>
             <div style="text-align:left;">
-                <strong>{safe_title}</strong><br/>
-                <span style="font-size:12px;color:#475569;">التاريخ: {date.today().isoformat()} | العملة: {html.escape(cur)}</span>
+                <strong>{html.escape(title)}</strong><br/>
+                <span style="font-size:12px;color:#475569;">{date.today().isoformat()} | {DEFAULT_CURRENCY}</span>
             </div>
         </div>
         {table_html}
-        <div style="display:flex;justify-content:space-between;margin-top:36px;font-size:13px;">
-            <div>توقيع المحاسب: ______________________</div>
-            <div>اعتماد المدير العام: ______________________</div>
+        <div style="display:flex;justify-content:space-between;margin-top:34px;font-size:13px;">
+            <div>توقيع المحاسب: _____________________</div>
+            <div>اعتماد المدير العام: _____________________</div>
         </div>
     </div>
     """
-    st.markdown(report_html, unsafe_allow_html=True)
-    st.download_button(
-        label="⬇️ تحميل CSV",
-        data=df.to_csv(index=False).encode("utf-8-sig"),
-        file_name=f"{title}_{date.today().isoformat()}.csv",
-        mime="text/csv",
-    )
-    st.download_button(
-        label="⬇️ تحميل تقرير HTML للطباعة",
-        data=report_html.encode("utf-8"),
-        file_name=f"{title}_{date.today().isoformat()}.html",
-        mime="text/html",
-    )
+    st.markdown(sheet, unsafe_allow_html=True)
+    c1, c2 = st.columns(2)
+    c1.download_button("⬇️ تصدير CSV", df.to_csv(index=False).encode("utf-8-sig"), f"{title}.csv", "text/csv")
+    c2.download_button("⬇️ تصدير HTML للطباعة", sheet.encode("utf-8"), f"{title}.html", "text/html")
 
 
-# ==============================================================================
-# 4. التحقق من رابط بوابة الشريك المباشر (?tenant=...&role=partner&token=...)
-# ==============================================================================
-store = init_store()
-tenants = store["tenants"]
+db = init_db()
+offices = db["offices"]
 qp = st.query_params
 
-qp_tenant = qp.get("tenant", "")
-qp_role = qp.get("role", "")
-qp_token = qp.get("token", "")
-
-if qp_role == "partner" and qp_tenant in tenants and qp_token:
-    t_data = tenants[qp_tenant]
-    partner_match = next((p for p in t_data.get("partners", []) if p.get("token") == qp_token), None)
-    if partner_match:
-        company = t_data["company"]
-        chart = t_data.get("chart", {})
-        rev = sum(float(v.get("balance", 0.0)) for k, v in chart.items() if str(k).startswith("4"))
-        exp = sum(float(v.get("balance", 0.0)) for k, v in chart.items() if str(k).startswith("5"))
-        net_profit = rev - exp
-        share_pct = float(partner_match.get("share_pct", 0.0))
-        capital = float(partner_match.get("capital", 0.0))
-        withdrawn = float(partner_match.get("withdrawn", 0.0))
-        paid_exp = sum(
-            float(v.get("amount", 0.0))
-            for v in t_data.get("vouchers", [])
-            if v.get("type") == "سند صرف" and v.get("partner_exp") == partner_match.get("name")
-        )
-        profit_share = net_profit * share_pct / 100.0
-        net_due = profit_share + paid_exp - withdrawn
-
-        st.markdown(
-            f'<div class="brand-banner"><h2>بوابة الشريك — {html.escape(company["name"])}</h2>'
-            f'<div>مرحباً {html.escape(partner_match["name"])} | عرض قراءة فقط</div></div>',
-            unsafe_allow_html=True,
-        )
-        c1, c2, c3, c4 = st.columns(4)
-        c1.metric("نسبة الشراكة", f"{share_pct:.2f}%")
-        c2.metric("رأس المال", f"{capital:,.2f} {DEFAULT_CURRENCY}")
-        c3.metric("حصة الربح المقدرة", f"{profit_share:,.2f} {DEFAULT_CURRENCY}")
-        c4.metric("صافي المستحق", f"{net_due:,.2f} {DEFAULT_CURRENCY}")
-        st.info("هذه البوابة مخصصة لمتابعة مستحقات الشريك فقط ولا تسمح بإجراء قيود أو تعديلات.")
+# بوابة الشريك المباشرة (قراءة فقط)
+if qp.get("role") == "partner" and qp.get("tenant") in offices and qp.get("token"):
+    off = offices[qp["tenant"]]
+    p_match = next((p for p in off.get("partners", []) if p.get("token") == qp["token"]), None)
+    if p_match:
+        _, _, _, rows = compute_profit_and_shares(off)
+        row = next((r for r in rows if r["الشريك"] == p_match["name"]), {})
+        st.markdown(f'<div class="office-header"><h2>بوابة الشريك — {html.escape(off["company"]["name"])}</h2><div>{html.escape(p_match["name"])}</div></div>', unsafe_allow_html=True)
+        a, b, c, d = st.columns(4)
+        a.metric("نسبة الشراكة", f"{row.get('النسبة %', 0)}%")
+        b.metric("رأس المال", f"{row.get('رأس المال', 0):,.2f} {DEFAULT_CURRENCY}")
+        c.metric("حصة الربح", f"{row.get('حصة الربح', 0):,.2f} {DEFAULT_CURRENCY}")
+        d.metric("صافي المستحق", f"{row.get('صافي المستحق', 0):,.2f} {DEFAULT_CURRENCY}")
         st.stop()
 
-
-# ==============================================================================
-# 5. الشريط الجانبي: المكتب، الصلاحيات، والدخول
-# ==============================================================================
-st.session_state.setdefault("auth_role", "Guest")
-st.session_state.setdefault("active_tenant", "OFFICE-01")
+st.session_state.setdefault("office_id", "DAMAN-01")
+st.session_state.setdefault("role", "Accountant")
 
 with st.sidebar:
-    st.markdown("### 🏢 إدارة المكتب والترخيص")
-    tenant_ids = list(tenants.keys())
-    selected_tenant = st.selectbox(
-        "المكتب / الترخيص",
-        options=tenant_ids,
-        index=tenant_ids.index(st.session_state.active_tenant) if st.session_state.active_tenant in tenant_ids else 0,
-    )
-    st.session_state.active_tenant = selected_tenant
-    t_data = tenants[selected_tenant]
-    company = t_data["company"]
+    st.markdown("### المكتب والترخيص")
+    ids = list(offices.keys())
+    oid = st.selectbox("المكتب", ids, index=ids.index(st.session_state.office_id) if st.session_state.office_id in ids else 0)
+    st.session_state.office_id = oid
+    off = offices[oid]
+    comp = off["company"]
+    if comp.get("logo_b64"):
+        st.image(base64.b64decode(comp["logo_b64"]), width=130)
 
-    if company.get("logo_b64"):
-        st.image(base64.b64decode(company["logo_b64"]), width=140)
-
-    lic_ok, lic_msg = is_license_valid(t_data)
-    if lic_ok:
-        st.success(lic_msg)
-    else:
-        st.error(lic_msg)
+    lic = off["license"]
+    exp_ok = True
+    try:
+        exp_ok = bool(lic.get("active", True)) and date.today() <= date.fromisoformat(lic["expiry_date"])
+    except Exception:
+        exp_ok = bool(lic.get("active", True))
+    st.success(f"{'نسخة كاملة' if lic.get('plan') == 'full' else 'تجريبية'} — حتى {lic.get('expiry_date')}") if exp_ok else st.error("الترخيص منتهٍ أو موقوف")
 
     st.markdown("---")
-    st.markdown("### 🔐 تسجيل الدخول")
-    role_choice = st.selectbox("الدور", ["Admin", "Accountant", "Collector", "Partner"])
-    pass_input = st.text_input("كلمة المرور / الرمز", type="password")
-
-    if st.button("دخول", use_container_width=True):
-        if role_choice == "Admin" and pass_input == store["master_admin_pass"]:
-            st.session_state.auth_role = "Admin"
-            st.success("تم الدخول كمدير نظام.")
-        elif role_choice == "Accountant" and pass_input == company.get("accountant_pass"):
-            st.session_state.auth_role = "Accountant"
-            st.success("تم الدخول كمحاسب.")
-        elif role_choice == "Collector" and pass_input in ("1234", company.get("accountant_pass")):
-            st.session_state.auth_role = "Collector"
-            st.success("تم الدخول كمحصل.")
-        elif role_choice == "Partner":
-            matched = next((p for p in t_data.get("partners", []) if p.get("token") == pass_input.strip()), None)
-            if matched:
-                st.session_state.auth_role = "Partner"
-                st.success(f"مرحباً {matched['name']}")
-            else:
-                st.error("رمز الشريك غير صحيح.")
+    st.markdown("### الدخول")
+    r_sel = st.selectbox("الدور", ["Admin", "Accountant", "Collector", "Partner"])
+    pw = st.text_input("كلمة المرور / الرمز", type="password")
+    if st.button("تأكيد الدخول", use_container_width=True):
+        if r_sel == "Admin" and pw == db["admin_pass"]:
+            st.session_state.role = "Admin"
+        elif r_sel == "Accountant" and pw == comp.get("accountant_pass"):
+            st.session_state.role = "Accountant"
+        elif r_sel == "Collector" and pw in ("1234", comp.get("accountant_pass")):
+            st.session_state.role = "Collector"
+        elif r_sel == "Partner" and any(p.get("token") == pw.strip() for p in off.get("partners", [])):
+            st.session_state.role = "Partner"
         else:
-            st.error("بيانات الدخول غير صحيحة.")
+            st.error("بيانات غير صحيحة")
+    st.caption(f"الصلاحية الحالية: **{st.session_state.role}**")
 
-    if st.session_state.auth_role != "Guest":
-        st.caption(f"الدور الحالي: **{st.session_state.auth_role}**")
-        if st.button("خروج", use_container_width=True):
-            st.session_state.auth_role = "Guest"
-            st.rerun()
+role = st.session_state.role
+chart = off.get("chart", {})
+rev_tot, exp_tot, net_prof, share_rows = compute_profit_and_shares(off)
+cash_tot = float(chart.get("1101", {}).get("balance", 0.0)) + float(chart.get("1102", {}).get("balance", 0.0))
+debt_tot = sum(float(c.get("remaining", 0.0)) for c in off.get("clients", []))
 
-auth_role = st.session_state.auth_role
-if auth_role == "Guest":
-    auth_role = "Accountant" if lic_ok else "Partner"
-
-# ==============================================================================
-# 6. الترويسة الرئيسية ومؤشرات الأداء
-# ==============================================================================
-st.markdown(
-    f'<div class="brand-banner">'
-    f'<h2 style="margin:0;">سداد — {html.escape(company["name"])}</h2>'
-    f'<div style="font-size:13px;opacity:0.9;">إصدار {APP_VERSION} | المكتب: {html.escape(selected_tenant)} | الصلاحية: {html.escape(auth_role)}</div>'
-    f'</div>',
-    unsafe_allow_html=True,
-)
-
-if not lic_ok and auth_role != "Admin":
-    st.warning("الترخيص غير سارٍ لهذا المكتب. يمكن لمدير النظام تجديده أو تحويله من تبويب إدارة التراخيص.")
-
-chart = t_data.get("chart", {})
-cash_bal = float(chart.get("1101", {}).get("balance", 0.0)) + float(chart.get("1102", {}).get("balance", 0.0))
-rev_total = sum(float(v.get("balance", 0.0)) for k, v in chart.items() if str(k).startswith("4"))
-exp_total = sum(float(v.get("balance", 0.0)) for k, v in chart.items() if str(k).startswith("5"))
-net_profit = rev_total - exp_total
-debt_remaining = sum(float(c.get("remaining", 0.0)) for c in t_data.get("clients", []))
+st.markdown(f'<div class="office-header"><h2 style="margin:0;color:#0f2942;">{html.escape(comp["name"])}</h2><div style="color:#52606d;font-size:13px;">المكتب: {html.escape(oid)} | الصلاحية: {html.escape(role)}</div></div>', unsafe_allow_html=True)
 
 k1, k2, k3, k4 = st.columns(4)
-k1.markdown(f'<div class="kpi-card"><div class="kpi-title">السيولة (الصندوق والبنك)</div><div class="kpi-value">{cash_bal:,.2f} {DEFAULT_CURRENCY}</div><div class="kpi-sub">1101 + 1102</div></div>', unsafe_allow_html=True)
-k2.markdown(f'<div class="kpi-card"><div class="kpi-title">إجمالي الإيرادات</div><div class="kpi-value">{rev_total:,.2f} {DEFAULT_CURRENCY}</div><div class="kpi-sub">حسابات 4xxx</div></div>', unsafe_allow_html=True)
-k3.markdown(f'<div class="kpi-card"><div class="kpi-title">صافي الربح / الخسارة</div><div class="kpi-value">{net_profit:,.2f} {DEFAULT_CURRENCY}</div><div class="kpi-sub">الإيرادات - المصروفات</div></div>', unsafe_allow_html=True)
-k4.markdown(f'<div class="kpi-card"><div class="kpi-title">المتبقي من المديونيات</div><div class="kpi-value">{debt_remaining:,.2f} {DEFAULT_CURRENCY}</div><div class="kpi-sub">{len(t_data.get("clients", []))} عميل</div></div>', unsafe_allow_html=True)
+k1.markdown(f'<div class="kpi"><div class="kpi-lbl">الصندوق والبنك / الشبكة</div><div class="kpi-val">{cash_tot:,.2f} {DEFAULT_CURRENCY}</div></div>', unsafe_allow_html=True)
+k2.markdown(f'<div class="kpi"><div class="kpi-lbl">إجمالي الإيرادات</div><div class="kpi-val">{rev_tot:,.2f} {DEFAULT_CURRENCY}</div></div>', unsafe_allow_html=True)
+k3.markdown(f'<div class="kpi"><div class="kpi-lbl">صافي الربح / الخسارة</div><div class="kpi-val">{net_prof:,.2f} {DEFAULT_CURRENCY}</div></div>', unsafe_allow_html=True)
+k4.markdown(f'<div class="kpi"><div class="kpi-lbl">المتبقي من الديون</div><div class="kpi-val">{debt_tot:,.2f} {DEFAULT_CURRENCY}</div></div>', unsafe_allow_html=True)
 
-# ==============================================================================
-# 7. التبويبات المحاسبية والتشغيلية
-# ==============================================================================
-tabs = st.tabs(
-    [
-        "🧾 السندات واليومية",
-        "⚖️ ميزان المراجعة",
-        "👥 العملاء والمديونيات",
-        "💰 الشركاء وروابط الدخول",
-        "🏦 التمويل والأهلية (DBR)",
-        "📊 التقارير والطباعة",
-        "⚙️ إعدادات المنشأة والتراخيص",
-    ]
-)
+t1, t2, t3, t4, t5, t6, t7 = st.tabs([
+    "السندات واليومية",
+    "ميزان المراجعة",
+    "العملاء والتحصيل",
+    "الشركاء (3 شركاء+)",
+    "التمويل وDBR",
+    "التقارير والطباعة",
+    "الإعدادات والتراخيص",
+])
 
-# --- تبويب 1: السندات واليومية ---
-with tabs[0]:
-    st.subheader("إصدار سندات القبض والصرف والقيود اليومية")
-    acc_codes = list(chart.keys())
-    with st.form("voucher_form", clear_on_submit=True):
+with t1:
+    acc_labels = {f"{k} - {v['name']}": k for k, v in sorted(chart.items())}
+    with st.form("v_form", clear_on_submit=True):
         c1, c2, c3 = st.columns(3)
         v_type = c1.selectbox("نوع السند", ["سند قبض", "سند صرف", "قيد يومية"])
         v_date = c2.date_input("التاريخ", value=date.today())
-        v_amount = c3.number_input("المبلغ", min_value=0.0, step=100.0)
-
+        v_amt = c3.number_input(f"المبلغ ({DEFAULT_CURRENCY})", min_value=0.0, step=100.0)
         c4, c5, c6 = st.columns(3)
-        debit_acc = c4.selectbox("حساب مدين", acc_codes, index=acc_codes.index("1101") if "1101" in acc_codes else 0)
-        credit_acc = c5.selectbox("حساب دائن", acc_codes, index=acc_codes.index("4101") if "4101" in acc_codes else 0)
-        partner_names = [""] + [p["name"] for p in t_data.get("partners", [])]
-        partner_exp = c6.selectbox("مصروف مدفوع عن شريك (اختياري)", partner_names)
-
-        v_desc = st.text_input("البيان / الوصف")
-        submitted = st.form_submit_button("ترحيل السند")
-
-        if submitted:
-            if auth_role not in ("Admin", "Accountant"):
-                st.error("الترحيل متاح للمحاسب أو مدير النظام فقط.")
-            elif v_amount <= 0:
+        dr_lbl = c4.selectbox("حساب مدين", list(acc_labels.keys()))
+        cr_lbl = c5.selectbox("حساب دائن", list(acc_labels.keys()), index=min(5, len(acc_labels) - 1))
+        p_exp = c6.selectbox("مصروف عن شريك", [""] + [p["name"] for p in off.get("partners", [])])
+        desc = st.text_input("البيان")
+        if st.form_submit_button("ترحيل السند"):
+            if role not in ("Admin", "Accountant"):
+                st.error("الترحيل للمحاسب أو المدير فقط.")
+            elif v_amt <= 0:
                 st.error("أدخل مبلغاً أكبر من صفر.")
             else:
-                v_no = f"V-{len(t_data['vouchers']) + 1:04d}"
-                t_data["vouchers"].append(
-                    {
-                        "voucher_no": v_no,
-                        "date": v_date.isoformat(),
-                        "type": v_type,
-                        "debit_acc": debit_acc,
-                        "credit_acc": credit_acc,
-                        "amount": float(v_amount),
-                        "partner_exp": partner_exp,
-                        "desc": v_desc.strip(),
-                    }
-                )
-                rebuild_tenant_accounting(t_data)
-                st.success(f"تم ترحيل السند {v_no} وتحديث اليومية.")
+                v_no = f"V-{len(off['vouchers']) + 1:04d}"
+                off["vouchers"].append({
+                    "voucher_no": v_no, "date": v_date.isoformat(), "type": v_type,
+                    "debit_acc": acc_labels[dr_lbl], "credit_acc": acc_labels[cr_lbl],
+                    "amount": float(v_amt), "partner_exp": p_exp, "desc": desc.strip(),
+                })
+                rebuild_ledger(off)
+                st.success(f"تم ترحيل {v_no}")
                 st.rerun()
+    st.dataframe(pd.DataFrame(off.get("journal", [])), use_container_width=True)
 
-    st.markdown("#### دفتر اليومية العامة")
-    st.dataframe(pd.DataFrame(t_data.get("journal", [])), use_container_width=True)
-
-# --- تبويب 2: ميزان المراجعة ---
-with tabs[1]:
-    st.subheader("ميزان المراجعة (شجرة الحسابات)")
-    tb_rows = []
-    tot_dr = 0.0
-    tot_cr = 0.0
+with t2:
+    rows_tb, td, tc = [], 0.0, 0.0
     for code, acc in sorted(chart.items()):
         bal = float(acc.get("balance", 0.0))
         dr = bal if acc.get("balance_type") == "مدين" and bal >= 0 else (-bal if acc.get("balance_type") == "دائن" and bal < 0 else 0.0)
         cr = bal if acc.get("balance_type") == "دائن" and bal >= 0 else (-bal if acc.get("balance_type") == "مدين" and bal < 0 else 0.0)
-        tot_dr += dr
-        tot_cr += cr
-        tb_rows.append(
-            {
-                "رقم الحساب": code,
-                "اسم الحساب": acc.get("name", ""),
-                "التصنيف": acc.get("type", ""),
-                "مدين": round(dr, 2),
-                "دائن": round(cr, 2),
-            }
-        )
-    st.dataframe(pd.DataFrame(tb_rows), use_container_width=True)
+        td += dr
+        tc += cr
+        rows_tb.append({"الحساب": code, "الاسم": acc.get("name", ""), "مدين": round(dr, 2), "دائن": round(cr, 2)})
+    st.dataframe(pd.DataFrame(rows_tb), use_container_width=True)
     m1, m2, m3 = st.columns(3)
-    m1.metric("إجمالي المدين", f"{tot_dr:,.2f}")
-    m2.metric("إجمالي الدائن", f"{tot_cr:,.2f}")
-    m3.metric("الفرق", f"{tot_dr - tot_cr:,.2f}")
+    m1.metric("إجمالي المدين", f"{td:,.2f}")
+    m2.metric("إجمالي الدائن", f"{tc:,.2f}")
+    m3.metric("الفرق", f"{td - tc:,.2f}")
 
-# --- تبويب 3: العملاء والمديونيات ---
-with tabs[2]:
-    st.subheader("إدارة العملاء والمديونيات")
-    with st.form("client_form", clear_on_submit=True):
-        c1, c2, c3 = st.columns(3)
-        cl_name = c1.text_input("اسم العميل")
-        cl_phone = c2.text_input("رقم الجوال")
-        cl_sector = c3.selectbox("القطاع", ["حكومي", "خاص"])
-        c4, c5, c6 = st.columns(3)
-        cl_salary = c4.number_input("الراتب الشهري", min_value=0.0, step=500.0)
-        cl_inst = c5.number_input("القسط الحالي", min_value=0.0, step=100.0)
-        cl_debt = c6.number_input("إجمالي المديونية", min_value=0.0, step=1000.0)
-        if st.form_submit_button("إضافة عميل"):
-            if cl_name.strip():
-                t_data["clients"].append(
-                    {
-                        "id": f"CL-{1001 + len(t_data['clients'])}",
-                        "name": cl_name.strip(),
-                        "phone": cl_phone.strip(),
-                        "sector": cl_sector,
-                        "salary": float(cl_salary),
-                        "existing_installment": float(cl_inst),
-                        "total_debt": float(cl_debt),
-                        "paid": 0.0,
-                        "remaining": float(cl_debt),
-                        "status": "جديد",
-                    }
-                )
-                st.success("تمت إضافة العميل.")
+with t3:
+    with st.form("cl_form", clear_on_submit=True):
+        c1, c2, c3, c4 = st.columns(4)
+        cname = c1.text_input("اسم العميل")
+        cphone = c2.text_input("الجوال")
+        cdebt = c3.number_input("إجمالي الدين", min_value=0.0, step=1000.0)
+        ccomm = c4.number_input("عمولة التحصيل %", min_value=0.0, max_value=50.0, value=10.0)
+        if st.form_submit_button("إضافة ملف عميل"):
+            if cname.strip():
+                off["clients"].append({
+                    "code": f"CL-{len(off['clients']) + 1:03d}", "name": cname.strip(), "phone": cphone.strip(),
+                    "sector": "حكومي", "salary": 0.0, "existing_installment": 0.0,
+                    "total_debt": float(cdebt), "paid": 0.0, "remaining": float(cdebt),
+                    "commission_pct": float(ccomm), "status": "تحت التحصيل",
+                })
                 st.rerun()
-    st.dataframe(pd.DataFrame(t_data.get("clients", [])), use_container_width=True)
+    st.dataframe(pd.DataFrame(off.get("clients", [])), use_container_width=True)
 
-# --- تبويب 4: الشركاء وروابط الدخول ---
-with tabs[3]:
-    st.subheader("الشركاء، رؤوس الأموال، وروابط الدخول المباشرة")
-    with st.form("partner_form", clear_on_submit=True):
-        c1, c2, c3 = st.columns(3)
-        p_name = c1.text_input("اسم الشريك")
-        p_phone = c2.text_input("جوال الشريك (واتساب)")
-        p_share = c3.number_input("نسبة الشراكة %", min_value=0.0, max_value=100.0, value=25.0)
-        c4, c5 = st.columns(2)
-        p_cap = c4.number_input("رأس المال", min_value=0.0, value=0.0)
-        p_wd = c5.number_input("مسحوبات سابقة", min_value=0.0, value=0.0)
-
-        if st.form_submit_button("➕ إضافة شريك"):
-            if p_name.strip():
-                p_code = f"3101{len(t_data['partners']) + 1:03d}"
-                t_data["chart"][p_code] = {
-                    "name": f"رأس مال الشريك ({p_name.strip()})",
-                    "type": "حقوق ملكية",
-                    "balance_type": "دائن",
-                    "opening_balance": float(p_cap),
-                    "balance": float(p_cap),
-                }
-                partner_seed = f"{selected_tenant}-{p_name.strip()}-{len(t_data['partners'])}".encode("utf-8")
-                tok = f"P-{hashlib.sha256(partner_seed).hexdigest()[:8].upper()}"
-                t_data["partners"].append(
-                    {
-                        "name": p_name.strip(),
-                        "phone": p_phone.strip(),
-                        "acc_code": p_code,
-                        "share_pct": float(p_share),
-                        "capital": float(p_cap),
-                        "withdrawn": float(p_wd),
-                        "token": tok,
-                    }
-                )
-                rebuild_tenant_accounting(t_data)
-                st.success("تمت إضافة الشريك.")
+with t4:
+    with st.form("p_form", clear_on_submit=True):
+        c1, c2, c3, c4 = st.columns(4)
+        pname = c1.text_input("اسم الشريك")
+        pphone = c2.text_input("الجوال")
+        pshare = c3.number_input("النسبة %", min_value=0.0, max_value=100.0, value=10.0)
+        pcap = c4.number_input("رأس المال", min_value=0.0, step=5000.0)
+        if st.form_submit_button("إضافة شريك"):
+            if pname.strip():
+                code = f"3101{len(off['partners']) + 1:03d}"
+                seed = f"{oid}-{pname}-{len(off['partners'])}".encode("utf-8")
+                tok = f"P-{hashlib.sha256(seed).hexdigest()[:8].upper()}"
+                chart[code] = {"name": f"رأس مال الشريك ({pname.strip()})", "type": "حقوق ملكية", "balance_type": "دائن", "opening_balance": float(pcap), "balance": float(pcap)}
+                off["partners"].append({"name": pname.strip(), "phone": pphone.strip(), "acc_code": code, "share_pct": float(pshare), "capital": float(pcap), "withdrawn": 0.0, "token": tok})
+                rebuild_ledger(off)
                 st.rerun()
 
-    if t_data.get("partners"):
-        rev = sum(float(v.get("balance", 0.0)) for k, v in chart.items() if str(k).startswith("4"))
-        exp = sum(float(v.get("balance", 0.0)) for k, v in chart.items() if str(k).startswith("5"))
-        net_profit = rev - exp
+    st.dataframe(pd.DataFrame(share_rows), use_container_width=True)
+    if share_rows:
+        sel_p = st.selectbox("إرسال رابط بوابة الشريك عبر واتساب", [r["الشريك"] for r in share_rows])
+        r_obj = next(r for r in share_rows if r["الشريك"] == sel_p)
+        ph = "".join(ch for ch in r_obj["الجوال"] if ch.isdigit())
+        txt = urllib.parse.quote(f"مرحباً {r_obj['الشريك']}، رابط بوابة الشريك:\n{r_obj['رابط الدخول']}")
+        st.link_button("واتساب", f"https://wa.me/{ph}?text={txt}" if ph else f"https://wa.me/?text={txt}")
 
-        rows = []
-        for p in t_data["partners"]:
-            tok = p.get("token") or "P-GEN"
-            link = build_partner_portal_link(t_data, selected_tenant, tok)
-            paid_exp = sum(
-                float(v.get("amount", 0.0))
-                for v in t_data.get("vouchers", [])
-                if v.get("type") == "سند صرف" and v.get("partner_exp") == p.get("name")
-            )
-            p_share_amt = net_profit * float(p.get("share_pct", 0.0)) / 100.0
-            rows.append(
-                {
-                    "الشريك": p["name"],
-                    "النسبة %": float(p.get("share_pct", 0.0)),
-                    "رأس المال": float(p.get("capital", 0.0)),
-                    "حصة الأرباح": round(p_share_amt, 2),
-                    "مصروفات دفعها": round(paid_exp, 2),
-                    "المسحوبات": round(float(p.get("withdrawn", 0.0)), 2),
-                    "صافي المستحق": round(p_share_amt + paid_exp - float(p.get("withdrawn", 0.0)), 2),
-                    "الرمز": tok,
-                    "رابط الدخول": link,
-                }
-            )
-        df_p = pd.DataFrame(rows)
-        st.dataframe(df_p, use_container_width=True)
+with t5:
+    c1, c2, c3, c4 = st.columns(4)
+    sec = c1.selectbox("القطاع", ["حكومي", "خاص"])
+    sal = c2.number_input("الراتب", min_value=0.0, value=14000.0, step=500.0)
+    inst = c3.number_input("الأقساط الحالية", min_value=0.0, value=2500.0, step=250.0)
+    months = c4.slider("الأشهر", 12, 60, 48, 6)
+    res = []
+    for name, cfg in SAUDI_ENTITIES.items():
+        cap_dbr = cfg["gov_dbr"] if sec == "حكومي" else cfg["priv_dbr"]
+        avail = max(0.0, sal * cap_dbr - inst)
+        m = min(months, cfg["max_m"])
+        r_m = (cfg["apr"] / 100.0) / 12.0
+        prin = avail * ((1 - (1 + r_m) ** (-m)) / r_m)
+        res.append({"الجهة": name, "الفئة": cfg["cat"], "القسط المتاح": round(avail, 2), "التمويل التقديري": round(prin, 2), "الأهلية": "مؤهل" if avail > 0 and sal >= cfg["min_sal"] else "غير مؤهل"})
+    st.dataframe(pd.DataFrame(res), use_container_width=True)
 
-        pick = st.selectbox("إرسال رابط الدخول لشريك عبر واتساب:", [p["name"] for p in t_data["partners"]])
-        picked_obj = next(p for p in t_data["partners"] if p["name"] == pick)
-        portal_url = build_partner_portal_link(t_data, selected_tenant, picked_obj["token"])
-        phone_clean = "".join(ch for ch in picked_obj.get("phone", "") if ch.isdigit())
-        msg = urllib.parse.quote(f"مرحباً {picked_obj['name']}، رابط بوابة الشريك في {company['name']}:\n{portal_url}")
-        wa_url = f"https://wa.me/{phone_clean}?text={msg}" if phone_clean else f"https://wa.me/?text={msg}"
-        st.link_button("📲 إرسال عبر واتساب", wa_url)
-        st.markdown(generate_barcode_svg(picked_obj["token"]), unsafe_allow_html=True)
-
-# --- تبويب 5: التمويل والأهلية (DBR) ---
-with tabs[4]:
-    st.subheader("حاسبة الأهلية التمويلية ودليل الجهات السعودية")
-    c1, c2, c3 = st.columns(3)
-    sector = c1.selectbox("قطاع العمل", ["حكومي", "خاص"])
-    salary = c2.number_input("الراتب الأساسي + البدلات", min_value=0.0, value=15000.0, step=500.0)
-    other_inc = c3.number_input("دخل إضافي", min_value=0.0, value=0.0, step=500.0)
-    c4, c5 = st.columns(2)
-    curr_inst = c4.number_input("الالتزامات الشهرية الحالية", min_value=0.0, value=2500.0, step=250.0)
-    months = c5.slider("مدة التمويل (أشهر)", min_value=12, max_value=60, value=48, step=6)
-
-    results = [
-        calc_financing_eligibility(name, sector, salary, other_inc, curr_inst, months)
-        for name in SAUDI_FINANCE_ENTITIES
-    ]
-    st.dataframe(pd.DataFrame(results), use_container_width=True)
-
-# --- تبويب 6: التقارير والطباعة ---
-with tabs[5]:
-    st.subheader("التقارير الإدارية والتصدير والطباعة")
-    reports = build_admin_reports(t_data, DEFAULT_CURRENCY)
-    rep_choice = st.selectbox(
-        "اختر التقرير",
-        ["المديونيات", "حصص الشركاء", "السندات", "اليومية العامة"],
-    )
-    rep_map = {
-        "المديونيات": reports["debts"],
-        "حصص الشركاء": reports["shares"],
-        "السندات": reports["vouchers"],
-        "اليومية العامة": reports["journal"],
+with t6:
+    kind = st.selectbox("نوع التقرير", ["حصص الشركاء", "المديونيات", "اليومية العامة", "السندات"])
+    df_map = {
+        "حصص الشركاء": pd.DataFrame(share_rows),
+        "المديونيات": pd.DataFrame(off.get("clients", [])),
+        "اليومية العامة": pd.DataFrame(off.get("journal", [])),
+        "السندات": pd.DataFrame(off.get("vouchers", [])),
     }
-    render_printable_report(rep_choice, company, rep_map[rep_choice], DEFAULT_CURRENCY)
+    print_report(kind, comp, df_map[kind])
 
-# --- تبويب 7: إعدادات المنشأة والتراخيص ---
-with tabs[6]:
-    st.subheader("إعدادات المنشأة وبيانات المحاسب")
-    with st.form("company_settings_form"):
+with t7:
+    with st.form("comp_form"):
         c1, c2 = st.columns(2)
-        comp_name = c1.text_input("اسم المنشأة", value=company.get("name", ""))
-        comp_cr = c2.text_input("السجل التجاري", value=company.get("cr_number", ""))
+        n_name = c1.text_input("اسم المكتب", value=comp["name"])
+        n_cr = c2.text_input("السجل التجاري", value=comp["cr_number"])
         c3, c4 = st.columns(2)
-        comp_phone = c3.text_input("الهاتف", value=company.get("phone", ""))
-        comp_email = c4.text_input("البريد الإلكتروني", value=company.get("email", ""))
-        comp_addr = st.text_input("العنوان", value=company.get("address", ""))
-        c5, c6 = st.columns(2)
-        acc_user = c5.text_input("اسم مستخدم المحاسب", value=company.get("accountant_user", "acc1"))
-        acc_pass = c6.text_input("كلمة مرور المحاسب", value=company.get("accountant_pass", "1234"))
-        logo_file = st.file_uploader("شعار المنشأة (PNG/JPG)", type=["png", "jpg", "jpeg"])
-
-        if st.form_submit_button("حفظ إعدادات المنشأة"):
-            company["name"] = comp_name.strip() or company["name"]
-            company["cr_number"] = comp_cr.strip()
-            company["phone"] = comp_phone.strip()
-            company["email"] = comp_email.strip()
-            company["address"] = comp_addr.strip()
-            company["accountant_user"] = acc_user.strip()
-            company["accountant_pass"] = acc_pass.strip()
-            if logo_file is not None:
-                company["logo_b64"] = base64.b64encode(logo_file.getvalue()).decode("utf-8")
-            st.success("تم حفظ إعدادات المنشأة.")
+        n_ph = c3.text_input("الهاتف", value=comp["phone"])
+        n_pw = c4.text_input("كلمة مرور المحاسب", value=comp["accountant_pass"])
+        logo = st.file_uploader("الشعار", type=["png", "jpg", "jpeg"])
+        if st.form_submit_button("حفظ"):
+            comp.update({"name": n_name.strip() or comp["name"], "cr_number": n_cr.strip(), "phone": n_ph.strip(), "accountant_pass": n_pw.strip()})
+            if logo:
+                comp["logo_b64"] = base64.b64encode(logo.getvalue()).decode("utf-8")
             st.rerun()
 
-    if auth_role == "Admin":
-        st.markdown("---")
-        st.subheader("إدارة التراخيص والمكاتب (مدير النظام)")
-        with st.form("new_tenant_form"):
-            t_id = st.text_input("رمز المكتب الجديد (مثال: OFFICE-02)")
-            t_name = st.text_input("اسم المكتب")
-            t_plan = st.selectbox("الباقة", ["trial", "full"])
-            t_days = st.number_input("مدة الصلاحية (أيام)", min_value=1, value=30)
-            if st.form_submit_button("إنشاء ترخيص مكتب"):
-                tid = t_id.strip().upper()
-                if tid and tid not in tenants:
-                    tenants[tid] = make_tenant_template(tid, t_name.strip() or tid, plan=t_plan, days_valid=int(t_days))
-                    st.session_state.active_tenant = tid
-                    st.success(f"تم إنشاء المكتب {tid}.")
+    if role == "Admin":
+        with st.form("new_off"):
+            o_id = st.text_input("رمز مكتب جديد")
+            o_nm = st.text_input("اسم المكتب الجديد")
+            o_pl = st.selectbox("النوع", ["trial", "full"])
+            if st.form_submit_button("إضافة مكتب"):
+                k = o_id.strip().upper()
+                if k and k not in offices:
+                    offices[k] = make_office(k, o_nm.strip() or k, plan=o_pl)
+                    st.session_state.office_id = k
                     st.rerun()
-                else:
-                    st.error("الرمز فارغ أو مستخدم مسبقاً.")
-
-        lic = t_data["license"]
-        c1, c2, c3 = st.columns(3)
-        lic["plan"] = c1.selectbox("نوع الترخيص الحالي", ["trial", "full"], index=0 if lic.get("plan") == "trial" else 1)
-        lic["active"] = c2.checkbox("تفعيل الترخيص", value=bool(lic.get("active", True)))
-        if c3.button("تمديد 30 يوماً"):
-            base_d = date.fromisoformat(lic["expiry_date"]) if lic.get("expiry_date") else date.today()
-            lic["expiry_date"] = (max(base_d, date.today()) + timedelta(days=30)).isoformat()
+        lic = off["license"]
+        c1, c2 = st.columns(2)
+        lic["plan"] = c1.selectbox("الترخيص", ["trial", "full"], index=0 if lic.get("plan") == "trial" else 1)
+        if c2.button("تمديد 30 يوماً"):
+            lic["expiry_date"] = (date.today() + timedelta(days=30)).isoformat()
             st.rerun()
 
-    st.markdown("---")
-    st.download_button(
-        label="💾 نسخ احتياطي للبيانات (JSON)",
-        data=json.dumps(t_data, ensure_ascii=False, indent=2).encode("utf-8"),
-        file_name=f"{selected_tenant}_backup_{date.today().isoformat()}.json",
-        mime="application/json",
-    )
+    st.download_button("نسخ احتياطي JSON", json.dumps(off, ensure_ascii=False, indent=2).encode("utf-8"), f"{oid}.json", "application/json")
