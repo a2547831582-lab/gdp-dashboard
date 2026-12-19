@@ -229,7 +229,7 @@ def compute_changes_fingerprint(tenant_id: str, t_data: dict) -> str:
         "tenant_id": tenant_id,
         "name": t_data.get("name"),
         "chart_count": len(t_data.get("chart", {})),
-        "clients_count": len(t_data.get("clients", {}) if isinstance(t_data.get("clients"), dict) else t_data.get("clients", [])),
+        "clients_count": len(t_data.get("clients", [])),
         "partners_count": len(t_data.get("partners", [])),
         "vouchers_count": len(t_data.get("vouchers", [])),
         "journal_count": len(t_data.get("journal", [])),
@@ -329,13 +329,9 @@ def parse_doc_metrics(text: str) -> dict:
     out = {}
     if not norm.strip():
         return out
-    for pat in [
-        r"(?:الاسم|اسم الموظف|اسم العميل|المستفيد)\s*[:：\-]?\s*([^\n\r]{3,45})",
-    ]:
-        m = re.search(pat, norm)
-        if m:
-            out["client_name"] = m.group(1).strip()
-            break
+    m = re.search(r"(?:الاسم|اسم الموظف|اسم العميل|المستفيد)\s*[:：\-]?\s*([^\n\r]{3,45})", norm)
+    if m:
+        out["client_name"] = m.group(1).strip()
     m_phone = re.search(r"(?:05\d{8}|9665\d{8})", norm)
     if m_phone:
         out["phone"] = m_phone.group(0)
@@ -354,9 +350,42 @@ def parse_doc_metrics(text: str) -> dict:
 
 
 # ==========================================
-# الذكاء الاصطناعي (Gemini الحي + احتياطي ذكي)
+# الذكاء الاصطناعي (Gemini الحي + تحليل فعلي للراتب والأسئلة)
 # ==========================================
+def _analyze_salary_question(question: str, cur: str) -> str | None:
+    norm = normalize_arabic_digits(question or "")
+    nums = [float(x.replace(",", "")) for x in re.findall(r"[0-9]+(?:\.[0-9]+)?", norm)]
+    if not nums:
+        return None
+    salary = nums[0]
+    commitments = nums[1] if len(nums) > 1 else 0.0
+    is_retiree = "متقاعد" in norm
+    is_mortgage = "عقار" in norm or "عقاري" in norm
+    dbr_cap = 0.25 if is_retiree else (0.65 if is_mortgage else 0.45)
+
+    max_inst = salary * dbr_cap
+    avail_inst = max(0.0, max_inst - commitments)
+    r = (5.0 / 100.0) / 12.0
+    tenure = 300 if is_mortgage else 60
+    principal = avail_inst * ((1 - (1 + r) ** (-tenure)) / r) if avail_inst > 0 else 0.0
+
+    lines = [
+        f"نتيجة دراسة الراتب والتمويل ({salary:,.2f} {cur}):",
+        f"- سقف الاستقطاع المعتمد: {dbr_cap * 100:.0f}% (الحد الأقصى للقسط: {max_inst:,.2f} {cur})",
+        f"- الالتزامات المذكورة: {commitments:,.2f} {cur} | القسط المتاح: {avail_inst:,.2f} {cur}",
+        f"- التمويل التقديري (مدة {tenure} شهر، نسبة ~5%): {principal:,.2f} {cur}",
+    ]
+    if salary > 1_000_000:
+        lines.append("- تنبيه: الراتب المدخل مرتفع جداً بشكل غير معتاد؛ تأكد من عدم وجود أصفار زائدة قبل رفع الطلب للبنك.")
+    if avail_inst <= 0:
+        lines.append("- الحالة: غير مؤهل حالياً لتمويل إضافي بسبب تجاوز سقف الاستقطاع.")
+    else:
+        lines.append("- الحالة: مؤهل مبدئياً بشرط مطابقة جهة العمل ونطاق التمويل وتقرير ملم.")
+    return "\n".join(lines)
+
+
 def ai_synthesize_analysis(mode: str, tenant_data: dict, payload: dict) -> tuple[str, str]:
+    cur = tenant_data.get("currency", "ر.س")
     api_key = get_gemini_api_key()
     rev = sum(float(v.get("balance", 0.0)) for k, v in tenant_data["chart"].items() if k.startswith("4"))
     exp = sum(float(v.get("balance", 0.0)) for k, v in tenant_data["chart"].items() if k.startswith("5"))
@@ -365,20 +394,35 @@ def ai_synthesize_analysis(mode: str, tenant_data: dict, payload: dict) -> tuple
         f"السندات: {len(tenant_data['vouchers'])}, الإيرادات: {rev:,.2f}, المصروفات: {exp:,.2f}"
     )
 
+    fallback_note = ""
     if api_key:
         try:
-            import google.generativeai as genai
+            from google import genai  # type: ignore
 
-            genai.configure(api_key=api_key)
-            model = genai.GenerativeModel("gemini-2.5-flash")
-            prompt = f"أنت مستشار مالي ومحاسبي عربي. السياق: {summary_ctx}. المطلوب ({mode}): {json.dumps(payload, ensure_ascii=False)}"
-            resp = model.generate_content(prompt)
+            client = genai.Client(api_key=api_key)
+            prompt = (
+                f"أنت مستشار مالي ومحاسبي سعودي. السياق: {summary_ctx}. "
+                f"أجب بالعربية بوضوح ودقة عن ({mode}): {json.dumps(payload, ensure_ascii=False)}"
+            )
+            resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
             if getattr(resp, "text", None):
                 return resp.text.strip(), "Gemini API (مباشر)"
         except Exception as e:
-            fallback_note = f" (تنبيه اتصال Gemini: {e})"
-    else:
-        fallback_note = ""
+            fallback_note = f" (تنبيه Gemini: {e})"
+
+    if mode == "admin_query":
+        q = str(payload.get("question", "")).strip()
+        if not q:
+            return "اكتب سؤالك أو أدخل الراتب والالتزامات ليتم تحليله.", f"محرك التحليل الذكي{fallback_note}"
+        salary_ans = _analyze_salary_question(q, cur)
+        if salary_ans:
+            return f"السؤال: {q}\n\n{salary_ans}", f"محرك التحليل الذكي (تحليل راتب وأهلية){fallback_note}"
+        return (
+            f"السؤال: {q}\n\n"
+            f"ملخص المنشأة ({tenant_data['name']}): الإيرادات {rev:,.2f} {cur}، المصروفات {exp:,.2f} {cur}، "
+            f"الصافي {rev - exp:,.2f} {cur}، عدد العملاء {len(tenant_data['clients'])}، عدد السندات {len(tenant_data['vouchers'])}.",
+            f"محرك التحليل الذكي{fallback_note}",
+        )
 
     if mode == "eligibility":
         offer = payload.get("offer", {})
@@ -389,17 +433,17 @@ def ai_synthesize_analysis(mode: str, tenant_data: dict, payload: dict) -> tuple
         txt = (
             f"تحليل الأهلية للعميل ({client_name}) لدى {offer.get('الجهة', '')}:\n"
             f"- الأهلية: {offer.get('الأهلية', '')} | نسبة الاستقطاع: {dbr:.1f}%\n"
-            f"- القسط المتاح: {float(offer.get('القسط الشهري المتاح', 0.0)):,.2f} | صافي النازل: {float(offer.get('صافي النازل للعميل', 0.0)):,.2f}\n"
+            f"- القسط المتاح: {float(offer.get('القسط الشهري المتاح', 0.0)):,.2f} {cur} | صافي النازل: {float(offer.get('صافي النازل للعميل', 0.0)):,.2f} {cur}\n"
             f"- المرفقات: {payload.get('docs_summary', '')}\n"
             + ("- تنبيه: يوجد مؤشر تعثر في تقرير ملم." if payload.get("has_default") else "- لا يوجد تعثر مسجل.")
         )
-        return txt, f"محرك التحليل الذكي المدمج{fallback_note}"
+        return txt, f"محرك التحليل الذكي{fallback_note}"
 
     return (
         f"تقرير {mode} — {tenant_data['name']}:\n"
-        f"- الإيرادات: {rev:,.2f} | المصروفات: {exp:,.2f} | الصافي: {rev - exp:,.2f}\n"
+        f"- الإيرادات: {rev:,.2f} {cur} | المصروفات: {exp:,.2f} {cur} | الصافي: {rev - exp:,.2f} {cur}\n"
         f"- عدد السندات: {len(tenant_data.get('vouchers', []))}",
-        f"محرك التحليل الذكي المدمج{fallback_note}",
+        f"محرك التحليل الذكي{fallback_note}",
     )
 
 
@@ -423,9 +467,6 @@ def calculate_entity_offer(entity_name: str, tot_inc: float, tot_commit: float, 
     }
 
 
-# ==========================================
-# بناء جداول التقارير الخمسة للإدارة
-# ==========================================
 def build_admin_reports(t_data: dict, cur: str) -> dict[str, pd.DataFrame]:
     clients = t_data.get("clients", [])
     vouchers = t_data.get("vouchers", [])
@@ -433,48 +474,21 @@ def build_admin_reports(t_data: dict, cur: str) -> dict[str, pd.DataFrame]:
     journal = t_data.get("journal", [])
 
     debts_df = pd.DataFrame(
-        [
-            {
-                "العميل": c.get("name", ""),
-                "إجمالي الدين": float(c.get("total_debt", 0.0)),
-                "المسدد": float(c.get("paid", 0.0)),
-                "المتبقي": float(c.get("remaining", 0.0)),
-                "العملة": cur,
-            }
-            for c in clients
-        ]
+        [{"العميل": c.get("name", ""), "إجمالي الدين": float(c.get("total_debt", 0.0)), "المسدد": float(c.get("paid", 0.0)), "المتبقي": float(c.get("remaining", 0.0)), "العملة": cur} for c in clients]
     ) if clients else pd.DataFrame(columns=["العميل", "إجمالي الدين", "المسدد", "المتبقي", "العملة"])
 
     rev = sum(float(v.get("balance", 0.0)) for k, v in t_data["chart"].items() if k.startswith("4"))
     exp = sum(float(v.get("balance", 0.0)) for k, v in t_data["chart"].items() if k.startswith("5"))
     net_profit = rev - exp
     shares_df = pd.DataFrame(
-        [
-            {
-                "الشريك": p.get("name", ""),
-                "النسبة %": float(p.get("share_pct", 0.0)),
-                "رأس المال": float(p.get("capital", 0.0)),
-                "حصة الربح المقدرة": round(net_profit * float(p.get("share_pct", 0.0)) / 100.0, 2),
-                "المسحوبات": float(p.get("withdrawn", 0.0)),
-            }
-            for p in partners
-        ]
+        [{"الشريك": p.get("name", ""), "النسبة %": float(p.get("share_pct", 0.0)), "رأس المال": float(p.get("capital", 0.0)), "حصة الربح المقدرة": round(net_profit * float(p.get("share_pct", 0.0)) / 100.0, 2), "المسحوبات": float(p.get("withdrawn", 0.0))} for p in partners]
     ) if partners else pd.DataFrame(columns=["الشريك", "النسبة %", "رأس المال", "حصة الربح المقدرة", "المسحوبات"])
 
-    expenses_df = pd.DataFrame(
-        [v for v in vouchers if v.get("type") == "سند صرف"]
-    ) if any(v.get("type") == "سند صرف" for v in vouchers) else pd.DataFrame(columns=["id", "date", "client", "amount", "notes"])
-
+    expenses_df = pd.DataFrame([v for v in vouchers if v.get("type") == "سند صرف"]) if any(v.get("type") == "سند صرف" for v in vouchers) else pd.DataFrame(columns=["id", "date", "client", "amount", "notes"])
     customers_df = pd.DataFrame(clients) if clients else pd.DataFrame(columns=["id", "name", "phone", "total_debt", "remaining"])
     all_tx_df = pd.DataFrame(journal if journal else vouchers) if (journal or vouchers) else pd.DataFrame(columns=["date", "type", "amount", "notes"])
 
-    return {
-        "debts": debts_df,
-        "shares": shares_df,
-        "expenses": expenses_df,
-        "customers": customers_df,
-        "all_tx": all_tx_df,
-    }
+    return {"debts": debts_df, "shares": shares_df, "expenses": expenses_df, "customers": customers_df, "all_tx": all_tx_df}
 
 
 # ==========================================
@@ -597,7 +611,6 @@ st.markdown(f"<div class='smak-bar'>{tenant_data['name']} | {lic_note} | AI: {'�
 if menu == "🛡️ شاشة الإدارة والتقارير":
     st.title("🛡️ شاشة الإدارة — مربعات تحميل واعتماد التقارير")
     reports = build_admin_reports(tenant_data, cur)
-
     tiles = [
         ("debts", "📉 تقرير الديون", "debt_report"),
         ("shares", "🥧 تقرير الحصص", "shares_report"),
@@ -605,7 +618,6 @@ if menu == "🛡️ شاشة الإدارة والتقارير":
         ("customers", "👥 تقرير العملاء", "customers_report"),
         ("all_tx", "📚 تقرير شامل جميع الحركات", "all_transactions_report"),
     ]
-
     for i in range(0, len(tiles), 2):
         cols = st.columns(2)
         for j, col in enumerate(cols):
@@ -617,22 +629,9 @@ if menu == "🛡️ شاشة الإدارة والتقارير":
                 st.markdown(f"<div class='report-tile'><h4>{title_r}</h4><small>عدد السجلات: {len(df_r)}</small></div>", unsafe_allow_html=True)
                 st.dataframe(df_r, use_container_width=True, height=180)
                 c_dl1, c_dl2 = st.columns(2)
-                c_dl1.download_button(
-                    f"⬇️ تحميل {title_r} (CSV)",
-                    data=df_r.to_csv(index=False).encode("utf-8-sig"),
-                    file_name=f"{fname}.csv",
-                    mime="text/csv",
-                    key=f"adm_csv_{key_r}",
-                )
-                c_dl2.download_button(
-                    f"🖨️ طباعة {title_r} (HTML)",
-                    data=df_r.to_html(index=False).encode("utf-8-sig"),
-                    file_name=f"{fname}.html",
-                    mime="text/html",
-                    key=f"adm_html_{key_r}",
-                )
-
-    barcode_val = render_unified_change_barcode(tenant_id, tenant_data, "ADMIN_CENTER", str(date.today()))
+                c_dl1.download_button(f"⬇️ تحميل {title_r} (CSV)", data=df_r.to_csv(index=False).encode("utf-8-sig"), file_name=f"{fname}.csv", mime="text/csv", key=f"adm_csv_{key_r}")
+                c_dl2.download_button(f"🖨️ طباعة {title_r} (HTML)", data=df_r.to_html(index=False).encode("utf-8-sig"), file_name=f"{fname}.html", mime="text/html", key=f"adm_html_{key_r}")
+    render_unified_change_barcode(tenant_id, tenant_data, "ADMIN_CENTER", str(date.today()))
     render_signature_block("المحاسب المالي", "اعتماد الإدارة العامة")
 
 elif menu == "📊 لوحة التحكم":
@@ -824,7 +823,7 @@ elif menu == "💰 توزيع أرباح الشركاء":
 
 elif menu == "🤖 مساعد الذكاء الاصطناعي":
     st.title("🤖 مساعد الذكاء الاصطناعي المالي والمحاسبي")
-    q = st.text_area("اكتب سؤالك أو طلب التحليل:")
+    q = st.text_area("اكتب سؤالك أو أدخل الراتب والالتزامات:")
     if st.button("تحليل الآن"):
         txt, lbl = ai_synthesize_analysis("admin_query", tenant_data, {"question": q})
         st.caption(lbl)
