@@ -256,7 +256,6 @@ def build_barcode_svg(code_value: str) -> str:
     digest = hashlib.sha256(str(code_value).encode("utf-8")).digest()
     bars = []
     x = 6
-    # قضبان بداية ونهاية موحدة
     bars.append(f'<rect x="{x}" y="6" width="2" height="44" fill="#0f172a"/>')
     x += 4
     bars.append(f'<rect x="{x}" y="6" width="2" height="44" fill="#0f172a"/>')
@@ -285,7 +284,9 @@ def build_barcode_svg(code_value: str) -> str:
     )
 
 
-def render_barcode_block(tenant_id: str, doc_type: str, ref_id: str, label: str = "الباركود الموحّد للمستند") -> None:
+def render_barcode_block(
+    tenant_id: str, doc_type: str, ref_id: str, label: str = "الباركود الموحّد للمستند"
+) -> None:
     code_val = build_barcode_code(tenant_id, doc_type, ref_id)
     svg_html = build_barcode_svg(code_val)
     st.markdown(
@@ -342,7 +343,9 @@ def parse_doc_metrics(doc_text: str) -> dict:
         except ValueError:
             pass
 
-    commit_m = re.search(r"(?:التزامات|قسط|obligation|installment)[^\d]{0,20}([\d,]+(?:\.\d+)?)", doc_text, re.I)
+    commit_m = re.search(
+        r"(?:التزامات|قسط|obligation|installment)[^\d]{0,20}([\d,]+(?:\.\d+)?)", doc_text, re.I
+    )
     if commit_m:
         try:
             info["commitments"] = float(commit_m.group(1).replace(",", ""))
@@ -393,14 +396,15 @@ def ai_synthesize_analysis(mode: str, tenant_data: dict, payload: dict) -> str:
         deb_sum = sum(j["debit"] for j in tenant_data["journal"])
         cre_sum = sum(j["credit"] for j in tenant_data["journal"])
         diff = abs(deb_sum - cre_sum)
-        lines = [
-            f"### 🤖 قراءة الذكاء الاصطناعي للمحاسبة ({tenant_data['name']})",
-            f"- **توازن اليومية:** إجمالي المدين **{deb_sum:,.2f} {cur}** مقابل الدائن **{cre_sum:,.2f} {cur}** (الفرق: **{diff:,.2f} {cur}**).",
-            f"- **السيولة الإجمالية:** **{liq:,.2f} {cur}** (صندوق {cash:,.2f} + بنك {bank:,.2f} + شبكة {net:,.2f}).",
-            f"- **الأداء التشغيلي:** الإيرادات **{rev:,.2f} {cur}** والمصروفات **{exp:,.2f} {cur}** والصافي **{(rev - exp):,.2f} {cur}**.",
-            "- **توصية:** راجع تسوية حساب الشبكة (مدى) نهاية كل يوم وطابق مستحقات العمولات قبل اعتماد الإغلاق.",
-        ]
-        return "\n".join(lines)
+        return "\n".join(
+            [
+                f"### 🤖 قراءة الذكاء الاصطناعي للمحاسبة ({tenant_data['name']})",
+                f"- **توازن اليومية:** إجمالي المدين **{deb_sum:,.2f} {cur}** مقابل الدائن **{cre_sum:,.2f} {cur}** (الفرق: **{diff:,.2f} {cur}**).",
+                f"- **السيولة الإجمالية:** **{liq:,.2f} {cur}** (صندوق {cash:,.2f} + بنك {bank:,.2f} + شبكة {net:,.2f}).",
+                f"- **الأداء التشغيلي:** الإيرادات **{rev:,.2f} {cur}** والمصروفات **{exp:,.2f} {cur}** والصافي **{(rev - exp):,.2f} {cur}**.",
+                "- **توصية:** راجع تسوية حساب الشبكة (مدى) نهاية كل يوم وطابق مستحقات العمولات قبل اعتماد الإغلاق.",
+            ]
+        )
 
     if mode == "partners":
         partners = tenant_data.get("partners", [])
@@ -564,7 +568,16 @@ def rebuild_tenant_accounting(t_data: dict) -> None:
 
         if debit_acc and credit_acc and amt > 0:
             t_data["journal"].append(
-                {"entry_id": entry_counter, "date": v_date, "voucher_id": v_id, "acc_code": debit_acc, "acc_name": t_data["chart"][debit_acc]["name"], "debit": amt, "credit": 0.0, "notes": f"{v_type} {v_id}: {notes}"}
+                {
+                    "entry_id": entry_counter,
+                    "date": v_date,
+                    "voucher_id": v_id,
+                    "acc_code": debit_acc,
+                    "acc_name": t_data["chart"][debit_acc]["name"],
+                    "debit": amt,
+                    "credit": 0.0,
+                    "notes": f"{v_type} {v_id}: {notes}",
+                }
             )
             if t_data["chart"][debit_acc]["balance_type"] == "مدين":
                 t_data["chart"][debit_acc]["balance"] += amt
@@ -572,7 +585,16 @@ def rebuild_tenant_accounting(t_data: dict) -> None:
                 t_data["chart"][debit_acc]["balance"] -= amt
 
             t_data["journal"].append(
-                {"entry_id": entry_counter, "date": v_date, "voucher_id": v_id, "acc_code": credit_acc, "acc_name": t_data["chart"][credit_acc]["name"], "debit": 0.0, "credit": amt, "notes": f"{v_type} {v_id}: {notes}"}
+                {
+                    "entry_id": entry_counter,
+                    "date": v_date,
+                    "voucher_id": v_id,
+                    "acc_code": credit_acc,
+                    "acc_name": t_data["chart"][credit_acc]["name"],
+                    "debit": 0.0,
+                    "credit": amt,
+                    "notes": f"{v_type} {v_id}: {notes}",
+                }
             )
             if t_data["chart"][credit_acc]["balance_type"] == "دائن":
                 t_data["chart"][credit_acc]["balance"] += amt
@@ -580,9 +602,31 @@ def rebuild_tenant_accounting(t_data: dict) -> None:
                 t_data["chart"][credit_acc]["balance"] -= amt
 
             if emp_comm > 0 and "5101001" in t_data["chart"] and "2102001" in t_data["chart"]:
-                t_data["journal"].append({"entry_id": entry_counter, "date": v_date, "voucher_id": v_id, "acc_code": "5101001", "acc_name": t_data["chart"]["5101001"]["name"], "debit": emp_comm, "credit": 0.0, "notes": f"عمولة ({emp_name}) - {v_id}"})
+                t_data["journal"].append(
+                    {
+                        "entry_id": entry_counter,
+                        "date": v_date,
+                        "voucher_id": v_id,
+                        "acc_code": "5101001",
+                        "acc_name": t_data["chart"]["5101001"]["name"],
+                        "debit": emp_comm,
+                        "credit": 0.0,
+                        "notes": f"عمولة ({emp_name}) - {v_id}",
+                    }
+                )
                 t_data["chart"]["5101001"]["balance"] += emp_comm
-                t_data["journal"].append({"entry_id": entry_counter, "date": v_date, "voucher_id": v_id, "acc_code": "2102001", "acc_name": t_data["chart"]["2102001"]["name"], "debit": 0.0, "credit": emp_comm, "notes": f"مستحق عمولة ({emp_name}) - {v_id}"})
+                t_data["journal"].append(
+                    {
+                        "entry_id": entry_counter,
+                        "date": v_date,
+                        "voucher_id": v_id,
+                        "acc_code": "2102001",
+                        "acc_name": t_data["chart"]["2102001"]["name"],
+                        "debit": 0.0,
+                        "credit": emp_comm,
+                        "notes": f"مستحق عمولة ({emp_name}) - {v_id}",
+                    }
+                )
                 t_data["chart"]["2102001"]["balance"] += emp_comm
 
             entry_counter += 1
@@ -719,13 +763,22 @@ if st.session_state.current_tenant is None:
             else:
                 st.error(f"⛔ {lic_msg} — يمكنك مد الفترة أو تحويلها لأصلية من تبويب (إعدادات المشترين والنسخة التجريبية).")
 
-            user_type = st.selectbox("نوع الحساب / الصلاحية:", ["إدارة", "محاسب (تحكم وإدخال كامل)", "شريك (اطلاع وتقارير)", "موظف تحصيل"])
-            default_em = chosen_t["admin_email"] if user_type != "محاسب (تحكم وإدخال كامل)" else chosen_t.get("accountant_email", chosen_t["admin_email"])
+            user_type = st.selectbox(
+                "نوع الحساب / الصلاحية:",
+                ["إدارة", "محاسب (تحكم وإدخال كامل)", "شريك (اطلاع وتقارير)", "موظف تحصيل"],
+            )
+            default_em = (
+                chosen_t["admin_email"]
+                if user_type != "محاسب (تحكم وإدخال كامل)"
+                else chosen_t.get("accountant_email", chosen_t["admin_email"])
+            )
             if user_type == "موظف تحصيل" and chosen_t["employees"]:
                 default_em = chosen_t["employees"][0].get("email", default_em)
 
             login_email = st.text_input("البريد الإلكتروني", value=default_em)
-            login_pass = st.text_input("كلمة المرور", type="password", value="123" if user_type == "موظف تحصيل" else "123456")
+            login_pass = st.text_input(
+                "كلمة المرور", type="password", value="123" if user_type == "موظف تحصيل" else "123456"
+            )
 
             if st.button("دخول المنصة 🔓"):
                 if not is_valid_lic and "إدارة" not in user_type:
@@ -734,7 +787,10 @@ if st.session_state.current_tenant is None:
                     ok_admin = login_email == chosen_t["admin_email"] and chosen_t["password_hash"] == hash_pass(login_pass)
                     ok_acc = login_email == chosen_t.get("accountant_email") and login_pass == chosen_t.get("accountant_pass")
                     ok_partner = "شريك" in user_type and login_pass == "123456"
-                    ok_emp = any(e.get("email") == login_email and e.get("password") == login_pass for e in chosen_t.get("employees", []))
+                    ok_emp = any(
+                        e.get("email") == login_email and e.get("password") == login_pass
+                        for e in chosen_t.get("employees", [])
+                    )
                     if ok_admin or ok_acc or ok_partner or ok_emp:
                         st.session_state.current_tenant = chosen_t_id
                         st.session_state.user_role = user_type
@@ -919,3 +975,27 @@ with st.sidebar:
     elif "شريك" in role:
         menu_options = [
             "📊 لوحة التحكم والمؤشرات",
+            "💰 توزيع أرباح الشركاء",
+            "📈 التقارير المالية الختامية",
+            "🤖 مساعد الذكاء الاصطناعي الشامل",
+            "📖 دفتر اليومية العامة",
+            "⚖️ ميزان المراجعة",
+        ]
+    else:
+        menu_options = [
+            "📊 لوحة الموظف وعمولاتي",
+            "🔔 تنبيهات الاستحقاق والواتساب",
+            "📝 سندات القبض والصرف",
+            "👥 إدارة العملاء والديون",
+            "💳 دراسة التمويل والالتزامات",
+            "📖 دفتر اليومية العامة",
+        ]
+    menu = st.radio("الخيارات المتاحة:", menu_options)
+
+st.markdown(
+    f"<div class='smak-bar'>🏛️ {tenant_data['name']} &nbsp;|&nbsp; واجهة محاسبية بنمط سماك &nbsp;|&nbsp; {active_lic_note}</div>",
+    unsafe_allow_html=True,
+)
+
+try:
+    if menu == "📊 لوحة التحكم والمؤشرات":
