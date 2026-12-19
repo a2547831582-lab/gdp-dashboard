@@ -4,244 +4,187 @@ import hmac
 import html
 import json
 import secrets
-import urllib.parse
 from datetime import date, datetime, timedelta
 
 import pandas as pd
 import streamlit as st
 
 st.set_page_config(
-    page_title="SADAD | مكتب ضمان السداد لتحصيل الديون",
-    page_icon="🛡️",
+    page_title="سداد | نظام المحاسبة والتمويل",
+    page_icon="🏦",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-APP_VERSION = "5.0-SMACC-SAAS"
+APP_VERSION = "6.0-SMACC-PRO"
 DEFAULT_CURRENCY = "ر.س"
-VAT_RATE = 0.15
 
-DEFAULT_PLANS = {
-    "Basic": {"price_monthly": 299.0, "max_users": 3, "storage_gb": 5, "white_label": False},
-    "Professional": {"price_monthly": 699.0, "max_users": 10, "storage_gb": 25, "white_label": False},
-    "Enterprise": {"price_monthly": 1499.0, "max_users": 50, "storage_gb": 100, "white_label": True},
-    "Custom": {"price_monthly": 2499.0, "max_users": 200, "storage_gb": 500, "white_label": True},
+# ==============================================================================
+# 1. الأمان والتشفير
+# ==============================================================================
+def hash_pw(password: str, salt: str | None = None) -> str:
+    salt = salt or secrets.token_hex(8)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 150_000)
+    return f"{salt}${dk.hex()}"
+
+
+def verify_pw(password: str, stored: str) -> bool:
+    if "$" not in stored:
+        return hmac.compare_digest(password, stored)
+    salt, digest = stored.split("$", 1)
+    cand = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 150_000).hex()
+    return hmac.compare_digest(cand, digest)
+
+
+def check_pw_strength(pw: str) -> tuple[bool, str]:
+    if len(pw) < 8:
+        return False, "يجب أن تكون كلمة المرور 8 أحرف على الأقل."
+    if not (any(c.isupper() for c in pw) and any(c.islower() for c in pw) and any(c.isdigit() for c in pw)):
+        return False, "يجب أن تحتوي على حرف كبير وصغير ورقم."
+    return True, "قوية"
+
+
+# ==============================================================================
+# 2. البيانات الافتراضية (البنوك وشركات التمويل القابلة للتعديل)
+# ==============================================================================
+DEFAULT_BANKS = {
+    "مصرف الراجحي": {"sector_gov_dbr": 0.45, "sector_priv_dbr": 0.3333, "min_salary": 4000.0, "apr": 4.25, "max_months": 60, "product": "التمويل الشخصي الميسر"},
+    "البنك الأهلي السعودي (SNB)": {"sector_gov_dbr": 0.45, "sector_priv_dbr": 0.3333, "min_salary": 5000.0, "apr": 4.45, "max_months": 60, "product": "التمويل الشخصي المرابح"},
+    "بنك الرياض": {"sector_gov_dbr": 0.45, "sector_priv_dbr": 0.3333, "min_salary": 5000.0, "apr": 4.65, "max_months": 60, "product": "التمويل الشخصي"},
+    "البنك السعودي الفرنسي": {"sector_gov_dbr": 0.45, "sector_priv_dbr": 0.3333, "min_salary": 6000.0, "apr": 4.75, "max_months": 60, "product": "التمويل الشخصي"},
+    "البنك السعودي الأول (SAB)": {"sector_gov_dbr": 0.45, "sector_priv_dbr": 0.3333, "min_salary": 5500.0, "apr": 4.60, "max_months": 60, "product": "التمويل الشخصي"},
+    "مصرف الإنماء": {"sector_gov_dbr": 0.45, "sector_priv_dbr": 0.3333, "min_salary": 4500.0, "apr": 4.40, "max_months": 60, "product": "التمويل الشخصي"},
+    "بنك البلاد": {"sector_gov_dbr": 0.45, "sector_priv_dbr": 0.3333, "min_salary": 4500.0, "apr": 4.35, "max_months": 60, "product": "التمويل الشخصي"},
+    "البنك العربي الوطني": {"sector_gov_dbr": 0.45, "sector_priv_dbr": 0.3333, "min_salary": 5000.0, "apr": 4.70, "max_months": 60, "product": "التمويل الشخصي"},
+    "بنك الجزيرة": {"sector_gov_dbr": 0.45, "sector_priv_dbr": 0.3333, "min_salary": 4500.0, "apr": 4.55, "max_months": 60, "product": "التمويل الشخصي"},
 }
 
-SAUDI_ENTITIES = {
-    "مصرف الراجحي": {"cat": "بنك", "gov_dbr": 0.45, "priv_dbr": 0.3333, "min_sal": 4000.0, "apr": 4.25, "max_m": 60},
-    "البنك الأهلي السعودي": {"cat": "بنك", "gov_dbr": 0.45, "priv_dbr": 0.3333, "min_sal": 5000.0, "apr": 4.45, "max_m": 60},
-    "بنك الرياض": {"cat": "بنك", "gov_dbr": 0.45, "priv_dbr": 0.3333, "min_sal": 5000.0, "apr": 4.65, "max_m": 60},
-    "مصرف الإنماء": {"cat": "بنك", "gov_dbr": 0.45, "priv_dbr": 0.3333, "min_sal": 4500.0, "apr": 4.40, "max_m": 60},
-    "تمويل الأولى": {"cat": "تمويل", "gov_dbr": 0.45, "priv_dbr": 0.3333, "min_sal": 5000.0, "apr": 7.95, "max_m": 48},
-    "سلفة": {"cat": "تمويل", "gov_dbr": 0.45, "priv_dbr": 0.3333, "min_sal": 4000.0, "apr": 8.90, "max_m": 36},
+DEFAULT_FIN_COMPANIES = {
+    "إمكان (Emkan)": {"sector_gov_dbr": 0.45, "sector_priv_dbr": 0.3333, "min_salary": 4000.0, "apr": 7.90, "max_months": 60, "product": "التمويل الشخصي الفوري"},
+    "جيني (Jeeny)": {"sector_gov_dbr": 0.45, "sector_priv_dbr": 0.3333, "min_salary": 4000.0, "apr": 8.40, "max_months": 48, "product": "تمويل شخصي مرن"},
+    "تمويل الأولى": {"sector_gov_dbr": 0.45, "sector_priv_dbr": 0.3333, "min_salary": 5000.0, "apr": 7.95, "max_months": 48, "product": "التورق الشخصي"},
+    "سلفة للتمويل": {"sector_gov_dbr": 0.45, "sector_priv_dbr": 0.3333, "min_salary": 4000.0, "apr": 8.90, "max_months": 36, "product": "تمويل ميسر"},
 }
 
 DEFAULT_CHART = {
-    "1101": {"name": "الصندوق الرئيسي", "type": "أصول", "balance_type": "مدين", "opening_balance": 35000.0, "balance": 35000.0},
-    "1102": {"name": "البنك الرئيسي", "type": "أصول", "balance_type": "مدين", "opening_balance": 140000.0, "balance": 140000.0},
-    "1103": {"name": "الشبكة / POS", "type": "أصول", "balance_type": "مدين", "opening_balance": 15000.0, "balance": 15000.0},
+    "1101": {"name": "الصندوق الرئيسي", "type": "أصول", "balance_type": "مدين", "opening_balance": 40000.0, "balance": 40000.0},
+    "1102": {"name": "البنك الرئيسي", "type": "أصول", "balance_type": "مدين", "opening_balance": 160000.0, "balance": 160000.0},
+    "1103": {"name": "الشبكة / POS", "type": "أصول", "balance_type": "مدين", "opening_balance": 20000.0, "balance": 20000.0},
     "1201": {"name": "ذمم العملاء (المديونيات)", "type": "أصول", "balance_type": "مدين", "opening_balance": 0.0, "balance": 0.0},
     "2101": {"name": "الموردون والجهات التمويلية", "type": "خصوم", "balance_type": "دائن", "opening_balance": 0.0, "balance": 0.0},
-    "3100": {"name": "رأس المال التأسيسي", "type": "حقوق ملكية", "balance_type": "دائن", "opening_balance": 190000.0, "balance": 190000.0},
+    "3100": {"name": "رأس المال التأسيسي", "type": "حقوق ملكية", "balance_type": "دائن", "opening_balance": 220000.0, "balance": 220000.0},
     "4101": {"name": "إيرادات أتعاب التحصيل والتسوية", "type": "إيرادات", "balance_type": "دائن", "opening_balance": 0.0, "balance": 0.0},
     "5101": {"name": "مصروفات رواتب وعمولات", "type": "مصروفات", "balance_type": "مدين", "opening_balance": 0.0, "balance": 0.0},
     "5102": {"name": "مصروفات تشغيل وإيجار", "type": "مصروفات", "balance_type": "مدين", "opening_balance": 0.0, "balance": 0.0},
 }
 
-NAV_ITEMS = [
-    ("dashboard", "لوحة التحكم", "Dashboard"),
-    ("files", "إدارة الملفات", "File Management"),
-    ("clients", "العملاء", "Customers"),
-    ("suppliers", "الموردون", "Suppliers"),
-    ("receipts", "سندات القبض", "Receipt Vouchers"),
-    ("payments", "سندات الصرف", "Payment Vouchers"),
-    ("journals", "القيود اليومية", "Journal Entries"),
-    ("coa", "شجرة الحسابات", "Chart of Accounts"),
-    ("ledger", "الأستاذ العام", "General Ledger"),
-    ("cash", "الصندوق", "Cash Management"),
-    ("bank", "البنك", "Bank Management"),
-    ("pos", "الشبكة / POS", "Network / POS"),
-    ("statements", "كشوف الحساب", "Customer Statements"),
-    ("reports", "التقارير المالية", "Financial Reports"),
-    ("eligibility", "الأهلية التمويلية", "Financing Eligibility"),
-    ("collection", "تحصيل الديون", "Debt Collection"),
-    ("partners", "الشركاء", "Partners"),
-    ("profit_dist", "توزيع الأرباح", "Profit Distribution"),
-    ("settings", "إعدادات النظام", "System Settings"),
+MODULES = [
+    ("dashboard", "📊 لوحة التحكم", "Dashboard"),
+    ("customers", "👥 العملاء", "Customers"),
+    ("eligibility", "🧮 الأهلية التمويلية", "Eligibility"),
+    ("providers", "🏦 البنوك والتمويل", "Providers"),
+    ("receipts", "📥 سندات القبض", "Receipt Vouchers"),
+    ("payments", "📤 سندات الصرف", "Payment Vouchers"),
+    ("journals", "🧾 القيود اليومية", "Journal Entries"),
+    ("ledger", "📖 الأستاذ العام", "General Ledger"),
+    ("cash_bank_pos", "💳 الصندوق والبنك والشبكة", "Cash / Bank / POS"),
+    ("reports", "📑 التقارير المالية", "Financial Reports"),
+    ("partners", "🤝 الشركاء والأرباح", "Partners & Profit"),
+    ("users", "👤 إدارة المستخدمين", "User Management"),
+    ("settings", "⚙️ الإعدادات وكلمة المرور", "Settings"),
 ]
 
 
-# ==============================================================================
-# الأمان والتشفير والتفقيط
-# ==============================================================================
-def hash_password(pw: str, salt: str | None = None) -> str:
-    salt = salt or secrets.token_hex(8)
-    dk = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), salt.encode("utf-8"), 150_000)
-    return f"{salt}${dk.hex()}"
-
-
-def verify_password(pw: str, stored: str) -> bool:
-    if "$" not in stored:
-        return hmac.compare_digest(pw, stored)
-    salt, digest = stored.split("$", 1)
-    cand = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), salt.encode("utf-8"), 150_000).hex()
-    return hmac.compare_digest(cand, digest)
-
-
-def validate_password_strength(pw: str) -> tuple[bool, str]:
-    if len(pw) < 8:
-        return False, "كلمة المرور يجب أن تكون 8 أحرف على الأقل."
-    if not any(c.isupper() for c in pw) or not any(c.islower() for c in pw) or not any(c.isdigit() for c in pw):
-        return False, "يجب أن تحتوي على حرف كبير وصغير ورقم."
-    return True, "قوية"
-
-
-def amount_in_words_ar(amount: float) -> str:
-    whole = int(round(amount))
-    frac = int(round((amount - whole) * 100))
-    txt = f"{whole:,} ريال سعودي"
-    return f"{txt} و {frac:02d} هللة فقط لا غير" if frac else f"{txt} فقط لا غير"
-
-
-def gen_license_key(tid: str, plan: str) -> str:
-    h = hashlib.sha256(f"{tid}:{plan}:{secrets.token_hex(6)}".encode("utf-8")).hexdigest().upper()
-    return f"SADAD-{h[:4]}-{h[4:8]}-{h[8:12]}"
-
-
-def audit_log(t_obj: dict, actor: str, action: str, detail: str = "") -> None:
-    logs = t_obj.setdefault("audit_logs", [])
-    logs.insert(0, {"time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "actor": actor, "action": action, "detail": detail})
-    t_obj["audit_logs"] = logs[:400]
-
-
-# ==============================================================================
-# تهيئة البيانات والمنشآت
-# ==============================================================================
-def make_tenant(tid: str, name: str, plan: str = "Enterprise", status: str = "active", days: int = 365, is_demo: bool = False) -> dict:
-    chart = {k: dict(v) for k, v in DEFAULT_CHART.items()}
-    partners = [
-        {"name": "الشريك الأول", "phone": "0501111111", "acc_code": "3101001", "share_pct": 40.0, "capital": 70000.0, "withdrawn": 0.0, "token": f"P-{secrets.token_hex(3).upper()}"},
-        {"name": "الشريك الثاني", "phone": "0502222222", "acc_code": "3101002", "share_pct": 30.0, "capital": 60000.0, "withdrawn": 0.0, "token": f"P-{secrets.token_hex(3).upper()}"},
-        {"name": "الشريك الثالث", "phone": "0503333333", "acc_code": "3101003", "share_pct": 30.0, "capital": 60000.0, "withdrawn": 0.0, "token": f"P-{secrets.token_hex(3).upper()}"},
-    ]
-    for p in partners:
-        chart[p["acc_code"]] = {"name": f"رأس مال الشريك ({p['name']})", "type": "حقوق ملكية", "balance_type": "دائن", "opening_balance": p["capital"], "balance": p["capital"]}
-
-    init_acc_pw = secrets.token_urlsafe(8)
-    return {
-        "tenant_id": tid,
-        "is_demo": is_demo,
-        "branding": {
-            "product_name": "سداد | SADAD",
-            "org_name": name,
-            "cr_number": "1010887766",
-            "phone": "0500000000",
-            "email": "accounts@daman-sadad.sa",
-            "address": "الرياض - حي العليا",
-            "logo_b64": "",
-            "primary_color": "#0F2942",
-        },
-        "subscription": {
-            "plan": plan,
-            "status": status,
-            "license_key": gen_license_key(tid, plan),
-            "expiry_date": (date.today() + timedelta(days=days)).isoformat(),
-            "grace_days": 7,
-            "max_lock_attempts": 5,
-            "session_epoch": 1,
-        },
-        "users": [
-            {
-                "username": "accountant",
-                "password_hash": hash_password(init_acc_pw),
-                "temp_password_hint": init_acc_pw if not is_demo else "Demo#2026",
-                "role": "Accountant",
-                "active": True,
-                "must_change_password": False,
-                "mfa_enabled": False,
-                "failed_attempts": 0,
-                "locked": False,
-                "session_epoch": 1,
-                "permissions": [k for k, _, _ in NAV_ITEMS if k != "settings"],
-                "last_login": "لم يسجل بعد",
-                "login_history": [],
-                "password_history": [],
-            }
-        ],
-        "chart": chart,
-        "suppliers": [{"code": "SUP-01", "name": "شركة الخدمات القانونية", "phone": "0509998877", "balance": 0.0}],
-        "clients": [
-            {"code": "CL-001", "name": "سالم فهد الدوسري", "phone": "0554443322", "sector": "حكومي", "salary": 15000.0, "existing_installment": 2500.0, "total_debt": 120000.0, "paid": 30000.0, "remaining": 90000.0, "status": "تحت التحصيل"}
-        ],
-        "partners": partners,
-        "vouchers": [],
-        "journal": [],
-        "files": [],
-        "audit_logs": [],
-    }
-
-
-def init_platform() -> dict:
-    if "sadad_v5" not in st.session_state:
-        init_admin_pw = secrets.token_urlsafe(9)
-        daman = make_tenant("SADAD-001", "مكتب ضمان السداد لتحصيل الديون", plan="Enterprise", status="active", days=365)
-        demo = make_tenant("DEMO-01", "نسخة تجريبية (بيانات وهمية)", plan="Enterprise", status="trial", days=1, is_demo=True)
-        demo["users"][0]["username"] = "demo_acc"
-        demo["users"][0]["password_hash"] = hash_password("Demo#2026")
-        st.session_state.sadad_v5 = {
-            "super_admin": {
-                "username": "admin_init",
-                "password_hash": hash_password(init_admin_pw),
-                "temp_password_hint": init_admin_pw,
-                "must_change_password": True,
-                "failed_attempts": 0,
-                "locked": False,
-                "session_epoch": 1,
-                "password_history": [],
+def init_app_state() -> dict:
+    if "sadad_v6" not in st.session_state:
+        st.session_state.sadad_v6 = {
+            "org": {
+                "name": "مكتب ضمان السداد لتحصيل الديون",
+                "cr": "1010887766",
+                "phone": "0500000000",
+                "email": "accounts@daman-sadad.sa",
+                "address": "الرياض - حي العليا",
+                "logo_b64": "",
             },
-            "plans": DEFAULT_PLANS,
-            "tenants": {"SADAD-001": daman, "DEMO-01": demo},
-            "payments": [
-                {"invoice_no": "INV-2026-0001", "tenant_id": "SADAD-001", "plan": "Enterprise", "method": "Mada", "subtotal": 14740.2, "vat": 2211.03, "total": 16951.23, "date": date.today().isoformat(), "status": "Paid"}
+            "users": [
+                {
+                    "username": "admin",
+                    "password_hash": hash_pw("Admin@12345"),
+                    "role": "Admin",
+                    "active": True,
+                    "must_change_pw": True,
+                    "failed_attempts": 0,
+                    "locked": False,
+                    "session_epoch": 1,
+                    "permissions": [m[0] for m in MODULES],
+                    "last_login": "لم يسجل بعد",
+                    "pw_history": [],
+                },
+                {
+                    "username": "accountant",
+                    "password_hash": hash_pw("Accountant@12345"),
+                    "role": "Accountant",
+                    "active": True,
+                    "must_change_pw": True,
+                    "failed_attempts": 0,
+                    "locked": False,
+                    "session_epoch": 1,
+                    "permissions": ["dashboard", "customers", "eligibility", "receipts", "payments", "journals", "ledger", "cash_bank_pos", "reports", "settings"],
+                    "last_login": "لم يسجل بعد",
+                    "pw_history": [],
+                },
             ],
+            "banks": {k: dict(v) for k, v in DEFAULT_BANKS.items()},
+            "finance_companies": {k: dict(v) for k, v in DEFAULT_FIN_COMPANIES.items()},
+            "chart": {k: dict(v) for k, v in DEFAULT_CHART.items()},
+            "customers": [
+                {"code": "CL-001", "name": "سالم فهد الدوسري", "phone": "0554443322", "sector": "حكومي", "salary": 16000.0, "installments": 2200.0, "obligations": 500.0, "simah": "منتظم", "debt": 110000.0, "paid": 25000.0, "remaining": 85000.0}
+            ],
+            "vouchers": [],
+            "journal": [],
+            "partners": [
+                {"name": "الشريك الأول", "phone": "0501111111", "share_pct": 40.0, "capital": 80000.0, "withdrawn": 0.0, "token": "P-SADAD01"},
+                {"name": "الشريك الثاني", "phone": "0502222222", "share_pct": 30.0, "capital": 70000.0, "withdrawn": 0.0, "token": "P-SADAD02"},
+                {"name": "الشريك الثالث", "phone": "0503333333", "share_pct": 30.0, "capital": 70000.0, "withdrawn": 0.0, "token": "P-SADAD03"},
+            ],
+            "eligibility_reports": [],
         }
-    return st.session_state.sadad_v5
+    return st.session_state.sadad_v6
 
 
-def rebuild_ledger(t_obj: dict) -> None:
-    chart = t_obj.setdefault("chart", {k: dict(v) for k, v in DEFAULT_CHART.items()})
+def rebuild_ledger(db: dict) -> None:
+    chart = db["chart"]
     for acc in chart.values():
         acc["balance"] = float(acc.get("opening_balance", 0.0))
     journal = []
-    for i, v in enumerate(t_obj.get("vouchers", []), start=1):
-        amt = float(v.get("amount", 0.0))
-        dr, cr = v.get("debit_acc", ""), v.get("credit_acc", "")
+    for i, v in enumerate(db["vouchers"], start=1):
+        amt = float(v["amount"])
+        dr, cr = v["debit_acc"], v["credit_acc"]
         if dr in chart:
             a = chart[dr]
-            a["balance"] = a["balance"] + amt if a.get("balance_type") == "مدين" else a["balance"] - amt
+            a["balance"] = a["balance"] + amt if a["balance_type"] == "مدين" else a["balance"] - amt
         if cr in chart:
             a = chart[cr]
-            a["balance"] = a["balance"] + amt if a.get("balance_type") == "دائن" else a["balance"] - amt
+            a["balance"] = a["balance"] + amt if a["balance_type"] == "دائن" else a["balance"] - amt
         journal.append({
-            "رقم القيد": v.get("voucher_no", f"JV-{i:04d}"),
-            "التاريخ": v.get("date"),
-            "النوع": v.get("type"),
-            "الطرف": v.get("party", ""),
+            "رقم القيد": v["voucher_no"],
+            "التاريخ": v["date"],
+            "النوع": v["type"],
+            "الطرف": v["party"],
             "مدين": dr,
             "دائن": cr,
             "المبلغ": round(amt, 2),
-            "البيان": v.get("desc", ""),
-            "المحاسب": v.get("created_by", ""),
+            "البيان": v["desc"],
+            "المحاسب": v["created_by"],
         })
-    t_obj["journal"] = journal
+    db["journal"] = journal
 
 
-def apply_smacc_theme(theme_mode: str, primary: str, lang: str) -> None:
-    dir_css = "rtl" if lang == "ar" else "ltr"
-    align_css = "right" if lang == "ar" else "left"
+def apply_theme(theme_mode: str, lang: str) -> None:
+    direction = "rtl" if lang == "ar" else "ltr"
+    align = "right" if lang == "ar" else "left"
     bg = "#0F172A" if theme_mode == "dark" else "#F4F6F9"
-    surface = "#1E293B" if theme_mode == "dark" else "#FFFFFF"
+    card = "#1E293B" if theme_mode == "dark" else "#FFFFFF"
     fg = "#F8FAFC" if theme_mode == "dark" else "#0F2942"
     st.markdown(
         f"""
@@ -249,43 +192,34 @@ def apply_smacc_theme(theme_mode: str, primary: str, lang: str) -> None:
             @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;600;700&display=swap');
             html, body, [class*="css"] {{
                 font-family: 'IBM Plex Sans Arabic', 'Inter', Arial, sans-serif;
-                direction: {dir_css};
-                text-align: {align_css};
+                direction: {direction};
+                text-align: {align};
                 font-variant-numeric: tabular-nums;
             }}
             .stApp {{ background: {bg}; color: {fg}; }}
-            .smacc-top {{
-                background: {primary};
+            .smacc-bar {{
+                background: #0F2942;
                 color: #FFFFFF;
                 padding: 14px 20px;
                 border-radius: 6px;
                 border-bottom: 3px solid #B68D2C;
                 margin-bottom: 14px;
             }}
-            .smacc-card {{
-                background: {surface};
+            .smacc-panel {{
+                background: {card};
                 border: 1px solid #CBD5E1;
-                border-top: 3px solid {primary};
+                border-top: 3px solid #1B4965;
                 border-radius: 6px;
-                padding: 12px 16px;
-                margin-bottom: 10px;
+                padding: 14px 18px;
+                margin-bottom: 12px;
             }}
-            .voucher-sheet {{
+            .report-sheet {{
                 background: #FFFFFF;
                 color: #0F172A;
-                border: 2px solid #0F2942;
-                border-radius: 4px;
-                padding: 18px;
+                border: 1.5px solid #0F2942;
+                border-radius: 6px;
+                padding: 20px;
                 margin-top: 10px;
-            }}
-            .demo-pill {{
-                background: #FEF3C7;
-                color: #92400E;
-                border: 1px solid #F59E0B;
-                padding: 3px 10px;
-                border-radius: 4px;
-                font-weight: 700;
-                font-size: 12px;
             }}
             @media print {{
                 [data-testid="stSidebar"], .stButton, .stDownloadButton, header, footer {{ display: none !important; }}
@@ -297,346 +231,452 @@ def apply_smacc_theme(theme_mode: str, primary: str, lang: str) -> None:
     )
 
 
-def render_voucher_document(v: dict, branding: dict) -> None:
-    amt = float(v.get("amount", 0.0))
-    doc_html = f"""
-    <div class="voucher-sheet">
-        <div style="display:flex;justify-content:space-between;border-bottom:1.5px solid #0F2942;padding-bottom:8px;">
+def calculate_financing_report(
+    customer_name: str,
+    salary: float,
+    installments: float,
+    obligations: float,
+    simah_status: str,
+    sector: str,
+    desired_amount: float,
+    months: int,
+    product: str,
+    provider_type: str,
+    provider_name: str,
+    cfg: dict,
+) -> dict:
+    total_obligations = float(installments) + float(obligations)
+    dbr_cap = cfg["sector_gov_dbr"] if sector == "حكومي" else cfg["sector_priv_dbr"]
+    max_installment = float(salary) * dbr_cap
+    available_income = max(0.0, max_installment - total_obligations)
+    current_dbr_pct = (total_obligations / float(salary) * 100.0) if salary > 0 else 0.0
+
+    eff_months = max(1, min(int(months), int(cfg["max_months"])))
+    monthly_rate = (float(cfg["apr"]) / 100.0) / 12.0
+    factor = ((1.0 - (1.0 + monthly_rate) ** (-eff_months)) / monthly_rate) if monthly_rate > 0 else float(eff_months)
+    max_estimated_financing = available_income * factor
+
+    meets_salary = float(salary) >= float(cfg["min_salary"])
+    simah_ok = simah_status != "متعثر"
+    eligible = available_income > 0 and meets_salary and simah_ok
+
+    approved_estimate = min(float(desired_amount), max_estimated_financing) if eligible else 0.0
+    est_monthly_installment = (approved_estimate / factor) if (factor > 0 and approved_estimate > 0) else 0.0
+    total_repayment = est_monthly_installment * eff_months
+    total_profit = max(0.0, total_repayment - approved_estimate)
+
+    return {
+        "date": date.today().isoformat(),
+        "customer_name": customer_name,
+        "salary": round(float(salary), 2),
+        "installments": round(float(installments), 2),
+        "obligations": round(float(obligations), 2),
+        "total_obligations": round(total_obligations, 2),
+        "current_dbr_pct": round(current_dbr_pct, 2),
+        "available_income": round(available_income, 2),
+        "simah_status": simah_status,
+        "sector": sector,
+        "provider_type": provider_type,
+        "provider_name": provider_name,
+        "product": product or cfg.get("product", "تمويل شخصي"),
+        "requested_amount": round(float(desired_amount), 2),
+        "max_estimated_financing": round(max_estimated_financing, 2),
+        "approved_estimate": round(approved_estimate, 2),
+        "months": eff_months,
+        "apr": float(cfg["apr"]),
+        "est_monthly_installment": round(est_monthly_installment, 2),
+        "total_profit": round(total_profit, 2),
+        "total_repayment": round(total_repayment, 2),
+        "eligible": eligible,
+        "status_label": "مؤهل مبدئياً" if eligible else "غير مؤهل حالياً",
+    }
+
+
+def render_financing_report(rep: dict, org: dict) -> None:
+    sheet_html = f"""
+    <div class="report-sheet">
+        <div style="display:flex;justify-content:space-between;border-bottom:2px solid #0F2942;padding-bottom:10px;margin-bottom:14px;">
             <div>
-                <h4 style="margin:0;color:#0F2942;">{html.escape(branding['org_name'])}</h4>
-                <small>س.ت: {html.escape(branding['cr_number'])} | {html.escape(branding['address'])}</small>
+                <h3 style="margin:0;color:#0F2942;">{html.escape(org['name'])}</h3>
+                <small>سجل تجاري: {html.escape(org['cr'])} | هاتف: {html.escape(org['phone'])}</small>
             </div>
             <div style="text-align:left;">
-                <strong>{html.escape(v.get('type', 'سند'))}</strong><br/>
-                <small>رقم: {html.escape(v.get('voucher_no', ''))} | التاريخ: {html.escape(v.get('date', ''))}</small>
+                <strong>تقرير الأهلية وحساب التمويل</strong><br/>
+                <small>التاريخ: {rep['date']} | الحالة: {html.escape(rep['status_label'])}</small>
             </div>
         </div>
-        <p style="margin-top:10px;"><strong>الطرف / المستفيد:</strong> {html.escape(v.get('party', '-'))} | <strong>المبلغ:</strong> {amt:,.2f} {DEFAULT_CURRENCY}</p>
-        <p><strong>المبلغ بالحروف:</strong> {html.escape(amount_in_words_ar(amt))}</p>
-        <p><strong>البيان:</strong> {html.escape(v.get('desc', '-'))}</p>
+        <table style="width:100%;border-collapse:collapse;font-size:14px;" border="1" cellpadding="6">
+            <tr><th style="background:#F1F5F9;">العميل</th><td>{html.escape(rep['customer_name'])}</td><th style="background:#F1F5F9;">القطاع / سمة</th><td>{html.escape(rep['sector'])} / {html.escape(rep['simah_status'])}</td></tr>
+            <tr><th style="background:#F1F5F9;">الراتب الشهري</th><td>{rep['salary']:,.2f} {DEFAULT_CURRENCY}</td><th style="background:#F1F5F9;">إجمالي الالتزامات الشهرية</th><td>{rep['total_obligations']:,.2f} {DEFAULT_CURRENCY}</td></tr>
+            <tr><th style="background:#F1F5F9;">نسبة العبء الحالية (DBR)</th><td>{rep['current_dbr_pct']:.2f}%</td><th style="background:#F1F5F9;">الدخل الشهري المتاح للقسط</th><td>{rep['available_income']:,.2f} {DEFAULT_CURRENCY}</td></tr>
+            <tr><th style="background:#F1F5F9;">الجهة المختارة</th><td>{html.escape(rep['provider_type'])} — {html.escape(rep['provider_name'])}</td><th style="background:#F1F5F9;">المنتج التمويلي</th><td>{html.escape(rep['product'])}</td></tr>
+            <tr><th style="background:#F1F5F9;">المبلغ المطلوب</th><td>{rep['requested_amount']:,.2f} {DEFAULT_CURRENCY}</td><th style="background:#F1F5F9;">التمويل المقدر / المعتمد مبدئياً</th><td><strong>{rep['approved_estimate']:,.2f} {DEFAULT_CURRENCY}</strong> (الحد الأقصى: {rep['max_estimated_financing']:,.2f})</td></tr>
+            <tr><th style="background:#F1F5F9;">المدة (أشهر)</th><td>{rep['months']} شهر</td><th style="background:#F1F5F9;">القسط الشهري التقديري</th><td>{rep['est_monthly_installment']:,.2f} {DEFAULT_CURRENCY}</td></tr>
+            <tr><th style="background:#F1F5F9;">إجمالي الربح التقديري</th><td>{rep['total_profit']:,.2f} {DEFAULT_CURRENCY}</td><th style="background:#F1F5F9;">إجمالي السداد</th><td>{rep['total_repayment']:,.2f} {DEFAULT_CURRENCY}</td></tr>
+        </table>
         <div style="display:flex;justify-content:space-between;margin-top:28px;font-size:13px;">
-            <div>المحاسب: {html.escape(v.get('created_by', ''))} — التوقيع: _____________</div>
-            <div>الاعتماد / المدير: _____________</div>
+            <div>توقيع المحاسب: ______________________</div>
+            <div>اعتماد المدير العام: ______________________</div>
         </div>
     </div>
     """
-    st.markdown(doc_html, unsafe_allow_html=True)
-    st.download_button("⬇️ طباعة / حفظ المستند (HTML)", doc_html.encode("utf-8"), f"{v.get('voucher_no','doc')}.html", "text/html", key=f"dl_{v.get('voucher_no')}")
+    st.markdown(sheet_html, unsafe_allow_html=True)
+    df_rep = pd.DataFrame([rep])
+    c1, c2 = st.columns(2)
+    c1.download_button("⬇️ تصدير التقرير CSV", df_rep.to_csv(index=False).encode("utf-8-sig"), f"financing_{rep['customer_name']}.csv", "text/csv")
+    c2.download_button("⬇️ تحميل التقرير للطباعة HTML", sheet_html.encode("utf-8"), f"financing_{rep['customer_name']}.html", "text/html")
 
 
-platform = init_platform()
-tenants = platform["tenants"]
+db = init_app_state()
 st.session_state.setdefault("lang", "ar")
 st.session_state.setdefault("theme", "light")
-st.session_state.setdefault("session", None)
-st.session_state.setdefault("show_login_settings", False)
+st.session_state.setdefault("auth_user", None)
+st.session_state.setdefault("nav", "dashboard")
 
 lang = st.session_state.lang
-d_tenant = tenants["SADAD-001"]
-apply_smacc_theme(st.session_state.theme, d_tenant["branding"]["primary_color"], lang)
+apply_theme(st.session_state.theme, lang)
+org = db["org"]
 
 # ==============================================================================
-# 1. شاشة الدخول الاحترافية + TRY DEMO + إعدادات الدخول
+# 3. شاشة الدخول الفورية والفعالة
 # ==============================================================================
-if st.session_state.session is None:
-    h1, h2 = st.columns([6, 2])
-    h1.markdown(f'<div class="smacc-top"><h3 style="margin:0;">{html.escape(d_tenant["branding"]["org_name"])}</h3><small>{APP_VERSION}</small></div>', unsafe_allow_html=True)
-    with h2:
-        c_l, c_s = st.columns(2)
-        if c_l.button("EN / AR", use_container_width=True):
+if st.session_state.auth_user is None:
+    top1, top2 = st.columns([6, 2])
+    top1.markdown(f'<div class="smacc-bar"><h3 style="margin:0;">🏦 {html.escape(org["name"])}</h3><small>نظام محاسبة وتسوية وتمويل — {APP_VERSION}</small></div>', unsafe_allow_html=True)
+    with top2:
+        if st.button("English / العربية", use_container_width=True):
             st.session_state.lang = "en" if lang == "ar" else "ar"
             st.rerun()
-        if c_s.button("⚙️", use_container_width=True):
-            st.session_state.show_login_settings = not st.session_state.show_login_settings
-            st.rerun()
 
-    if st.session_state.show_login_settings:
-        with st.expander("إعدادات شاشة الدخول (مصرح بها)", expanded=True):
-            s1, s2, s3 = st.columns(3)
-            st.session_state.theme = s1.selectbox("المظهر", ["light", "dark"], index=0 if st.session_state.theme == "light" else 1)
-            s2.info(f"الحالة: متصل | الإصدار: {APP_VERSION}")
-            s3.caption(f"الدعم: {d_tenant['branding']['email']} | {d_tenant['branding']['phone']}")
+    st.info("بيانات الدخول الأولية الجاهزة: المدير `admin` / `Admin@12345` — المحاسب `accountant` / `Accountant@12345` (يُنصح بتغييرها فوراً بعد أول دخول).")
 
-    st.info(f"بيانات التثبيت الأولية (تُغيّر عند أول دخول): مدير النظام `{platform['super_admin']['username']}` / `{platform['super_admin']['temp_password_hint']}` — محاسب مكتب الضمان `{d_tenant['users'][0]['username']}` / `{d_tenant['users'][0]['temp_password_hint']}`")
+    with st.form("login_form"):
+        username = st.text_input("اسم المستخدم / Username", value="admin")
+        show_pw = st.checkbox("إظهار كلمة المرور / Show Password")
+        password = st.text_input("كلمة المرور / Password", value="Admin@12345", type="default" if show_pw else "password")
+        submit_login = st.form_submit_button("🔐 تسجيل الدخول / Login", use_container_width=True)
 
-    tab_login, tab_sales = st.tabs(["تسجيل الدخول", "الاشتراكات والمبيعات (SaaS)"])
-    with tab_login:
-        col_f, col_d = st.columns([3, 2])
-        with col_f:
-            with st.form("login_form"):
-                t_sel = st.selectbox("المنشأة", [k for k in tenants.keys() if k != "DEMO-01"])
-                user_in = st.text_input("اسم المستخدم" if lang == "ar" else "Username")
-                show_pw = st.checkbox("إظهار كلمة المرور" if lang == "ar" else "Show Password")
-                pw_in = st.text_input("كلمة المرور" if lang == "ar" else "Password", type="default" if show_pw else "password")
-                mfa_in = st.text_input("رمز التحقق الثنائي MFA (اختياري / 000000)")
-                st.checkbox("تذكرني" if lang == "ar" else "Remember Me")
-                go = st.form_submit_button("دخول" if lang == "ar" else "Login", use_container_width=True)
-
-                if go:
-                    u = user_in.strip()
-                    sa = platform["super_admin"]
-                    if u == sa["username"]:
-                        if sa["locked"]:
-                            st.error("حساب المدير مقفل بسبب محاولات فاشلة.")
-                        elif verify_password(pw_in, sa["password_hash"]):
-                            sa["failed_attempts"] = 0
-                            st.session_state.session = {"scope": "super_admin", "tenant_id": None, "username": u, "role": "SuperAdmin", "epoch": sa["session_epoch"], "permissions": ["ALL"]}
-                            st.rerun()
-                        else:
-                            sa["failed_attempts"] += 1
-                            if sa["failed_attempts"] >= 5:
-                                sa["locked"] = True
-                            st.error("بيانات الدخول غير صحيحة.")
-                    else:
-                        t_obj = tenants[t_sel]
-                        rec = next((x for x in t_obj["users"] if x["username"] == u), None)
-                        if not rec or not rec.get("active"):
-                            st.error("الحساب غير موجود أو معطل.")
-                        elif rec.get("locked"):
-                            st.error("الحساب مقفل؛ يرجى مراجعة المدير.")
-                        elif rec.get("mfa_enabled") and mfa_in.strip() != "000000":
-                            st.error("رمز MFA غير صحيح.")
-                        elif verify_password(pw_in, rec["password_hash"]):
-                            rec["failed_attempts"] = 0
-                            rec["last_login"] = datetime.now().strftime("%Y-%m-%d %H:%M")
-                            rec["login_history"].insert(0, rec["last_login"])
-                            audit_log(t_obj, u, "LOGIN_SUCCESS")
-                            st.session_state.session = {"scope": "tenant", "tenant_id": t_sel, "username": u, "role": rec["role"], "epoch": rec["session_epoch"], "permissions": rec["permissions"]}
-                            st.rerun()
-                        else:
-                            rec["failed_attempts"] += 1
-                            if rec["failed_attempts"] >= t_obj["subscription"].get("max_lock_attempts", 5):
-                                rec["locked"] = True
-                            audit_log(t_obj, u, "LOGIN_FAILED")
-                            st.error("كلمة المرور غير صحيحة.")
-
-            if st.button("نسيت كلمة المرور؟"):
-                st.warning("لإعادة التعيين الفوري، استخدم صلاحية المدير من إدارة المستخدمين.")
-
-        with col_d:
-            st.markdown('<div class="smacc-card"><span class="demo-pill">DEMO VERSION</span><h4>استكشاف فوري ببيانات وهمية</h4><p>معزول تماماً عن قاعدة الإنتاج ويُعاد ضبطه تلقائياً.</p></div>', unsafe_allow_html=True)
-            if st.button("TRY DEMO VERSION", type="primary", use_container_width=True):
-                tenants["DEMO-01"] = make_tenant("DEMO-01", "نسخة تجريبية (بيانات وهمية)", plan="Enterprise", status="trial", days=1, is_demo=True)
-                tenants["DEMO-01"]["users"][0]["username"] = "demo_acc"
-                tenants["DEMO-01"]["users"][0]["password_hash"] = hash_password("Demo#2026")
-                st.session_state.session = {"scope": "tenant", "tenant_id": "DEMO-01", "username": "demo_acc", "role": "Demo", "epoch": 1, "permissions": ["ALL"]}
-                st.rerun()
-
-    with tab_sales:
-        cols = st.columns(4)
-        for i, (pname, pcfg) in enumerate(platform["plans"].items()):
-            cols[i].markdown(f'<div class="smacc-card"><h4>{pname}</h4><h3>{pcfg["price_monthly"]:,.0f} {DEFAULT_CURRENCY}</h3><small>مستخدمون: {pcfg["max_users"]} | سعة: {pcfg["storage_gb"]} GB</small></div>', unsafe_allow_html=True)
-        with st.form("buy_saas"):
-            c1, c2, c3 = st.columns(3)
-            org_n = c1.text_input("اسم المنشأة")
-            pl_s = c2.selectbox("الباقة", list(platform["plans"].keys()))
-            pay_m = c3.selectbox("الدفع", ["Mada", "Visa", "Mastercard", "Apple Pay", "Bank Transfer"])
-            if st.form_submit_button("إصدار ترخيص وفاتورة ضريبية (15% VAT)") and org_n.strip():
-                tid = f"SADAD-{len(tenants)+100}"
-                tenants[tid] = make_tenant(tid, org_n.strip(), plan=pl_s, status="active")
-                sub_amt = platform["plans"][pl_s]["price_monthly"]
-                vat = round(sub_amt * VAT_RATE, 2)
-                platform["payments"].append({"invoice_no": f"INV-{date.today().year}-{len(platform['payments'])+1:04d}", "tenant_id": tid, "plan": pl_s, "method": pay_m, "subtotal": sub_amt, "vat": vat, "total": round(sub_amt + vat, 2), "date": date.today().isoformat(), "status": "Paid"})
-                st.success(f"تم إنشاء المنشأة {tid} بنجاح.")
-    st.stop()
-
-# ==============================================================================
-# 2. التحقق من الجلسة وإجبار تغيير كلمة المرور المؤقتة
-# ==============================================================================
-sess = st.session_state.session
-if sess["scope"] == "super_admin":
-    sa = platform["super_admin"]
-    if sess["epoch"] != sa["session_epoch"]:
-        st.session_state.session = None
-        st.rerun()
-    if sa.get("must_change_password"):
-        st.warning("إلزامي: يجب تغيير كلمة المرور المؤقتة لمدير النظام قبل المتابعة.")
-        with st.form("force_sa_pw"):
-            npw = st.text_input("كلمة المرور الجديدة", type="password")
-            cpw = st.text_input("تأكيد كلمة المرور", type="password")
-            if st.form_submit_button("حفظ وتفعيل"):
-                ok, msg = validate_password_strength(npw)
-                if not ok:
-                    st.error(msg)
-                elif npw != cpw:
-                    st.error("غير متطابقة.")
-                else:
-                    sa["password_hash"] = hash_password(npw)
-                    sa["must_change_password"] = False
-                    sa["session_epoch"] += 1
-                    st.session_state.session = None
-                    st.success("تم التغيير وإبطال الجلسات السابقة؛ سجل الدخول مجدداً.")
-                    st.rerun()
-        st.stop()
-
-    with st.sidebar:
-        if st.button("خروج", use_container_width=True):
-            st.session_state.session = None
-            st.rerun()
-    st.header("لوحة مالك المنصة (Super Admin)")
-    t_rows = [{"Tenant": k, "المنشأة": v["branding"]["org_name"], "الباقة": v["subscription"]["plan"], "الحالة": v["subscription"]["status"], "المفتاح": v["subscription"]["license_key"]} for k, v in tenants.items() if not v.get("is_demo")]
-    st.dataframe(pd.DataFrame(t_rows), use_container_width=True)
-    st.subheader("الفواتير الضريبية (VAT 15%)")
-    st.dataframe(pd.DataFrame(platform["payments"]), use_container_width=True)
-    st.stop()
-
-# ==============================================================================
-# 3. بيئة المنشأة / مكتب ضمان السداد (SMACC-Inspired Workspace)
-# ==============================================================================
-t_obj = tenants[sess["tenant_id"]]
-user_rec = next((x for x in t_obj["users"] if x["username"] == sess["username"]), None)
-if user_rec and sess["epoch"] != user_rec["session_epoch"]:
-    st.session_state.session = None
-    st.rerun()
-
-branding = t_obj["branding"]
-chart = t_obj["chart"]
-perms = set(sess.get("permissions", []))
-can_edit = (sess["role"] != "Demo") and (t_obj["subscription"]["status"] in ("active", "trial"))
-
-with st.sidebar:
-    st.markdown(f"**{branding['org_name']}**")
-    if t_obj.get("is_demo"):
-        st.markdown('<span class="demo-pill">DEMO VERSION</span>', unsafe_allow_html=True)
-    nav_keys = [k for k, _, _ in NAV_ITEMS if "ALL" in perms or k in perms]
-    nav_labels = {k: (ar if lang == "ar" else en) for k, ar, en in NAV_ITEMS}
-    active_nav = st.radio("القائمة المحاسبية", nav_keys, format_func=lambda x: nav_labels[x])
-    st.markdown("---")
-    if st.button("تسجيل الخروج", use_container_width=True):
-        st.session_state.session = None
-        st.rerun()
-
-st.markdown(f'<div class="smacc-top"><h3 style="margin:0;">{html.escape(branding["org_name"])} — {html.escape(nav_labels[active_nav])}</h3><small>المستخدم: {html.escape(sess["username"])} | الدور: {html.escape(sess["role"])}</small></div>', unsafe_allow_html=True)
-
-rev = sum(float(v["balance"]) for k, v in chart.items() if k.startswith("4"))
-exp = sum(float(v["balance"]) for k, v in chart.items() if k.startswith("5"))
-cash = float(chart["1101"]["balance"]) + float(chart["1102"]["balance"]) + float(chart["1103"]["balance"])
-debt_rem = sum(float(c["remaining"]) for c in t_obj["clients"])
-
-if active_nav == "dashboard":
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("السيولة (صندوق/بنك/شبكة)", f"{cash:,.2f} {DEFAULT_CURRENCY}")
-    c2.metric("الإيرادات", f"{rev:,.2f} {DEFAULT_CURRENCY}")
-    c3.metric("صافي الربح", f"{rev - exp:,.2f} {DEFAULT_CURRENCY}")
-    c4.metric("المتبقي من الديون", f"{debt_rem:,.2f} {DEFAULT_CURRENCY}")
-    st.dataframe(pd.DataFrame(t_obj["journal"][-15:]), use_container_width=True)
-
-elif active_nav in ("receipts", "payments", "journals"):
-    v_default = {"receipts": "سند قبض", "payments": "سند صرف", "journals": "قيد يومية"}[active_nav]
-    acc_opts = {f"{k} - {v['name']}": k for k, v in sorted(chart.items())}
-    with st.form("v_entry", clear_on_submit=True):
-        c1, c2, c3, c4 = st.columns(4)
-        v_type = c1.selectbox("نوع المستند", ["سند قبض", "سند صرف", "قيد يومية"], index=["سند قبض", "سند صرف", "قيد يومية"].index(v_default))
-        v_date = c2.date_input("التاريخ", value=date.today())
-        party = c3.text_input("العميل / المورد / المستفيد")
-        amt = c4.number_input("المبلغ", min_value=0.0, step=100.0)
-        c5, c6, c7 = st.columns(3)
-        dr_k = c5.selectbox("مدين", list(acc_opts.keys()))
-        cr_k = c6.selectbox("دائن", list(acc_opts.keys()), index=min(6, len(acc_opts) - 1))
-        desc = c7.text_input("البيان")
-        if st.form_submit_button("حفظ وترحيل", disabled=not can_edit) and amt > 0:
-            v_no = f"V-{len(t_obj['vouchers'])+1:04d}"
-            rec = {"voucher_no": v_no, "date": v_date.isoformat(), "type": v_type, "party": party.strip(), "debit_acc": acc_opts[dr_k], "credit_acc": acc_opts[cr_k], "amount": float(amt), "desc": desc.strip(), "created_by": sess["username"]}
-            t_obj["vouchers"].append(rec)
-            rebuild_ledger(t_obj)
-            audit_log(t_obj, sess["username"], "POST_VOUCHER", f"{v_no} {amt}")
-            st.rerun()
-    if t_obj["vouchers"]:
-        st.dataframe(pd.DataFrame(t_obj["vouchers"]), use_container_width=True)
-        pick_no = st.selectbox("معاينة وطباعة مستند", [x["voucher_no"] for x in t_obj["vouchers"]])
-        render_voucher_document(next(x for x in t_obj["vouchers"] if x["voucher_no"] == pick_no), branding)
-
-elif active_nav in ("clients", "statements", "collection"):
-    with st.form("cl_add", clear_on_submit=True):
-        c1, c2, c3 = st.columns(3)
-        cn = c1.text_input("اسم العميل")
-        cp = c2.text_input("الجوال")
-        cd = c3.number_input("إجمالي الدين", min_value=0.0, step=1000.0)
-        if st.form_submit_button("إضافة عميل", disabled=not can_edit) and cn.strip():
-            t_obj["clients"].append({"code": f"CL-{len(t_obj['clients'])+1:03d}", "name": cn.strip(), "phone": cp.strip(), "sector": "حكومي", "salary": 0.0, "existing_installment": 0.0, "total_debt": float(cd), "paid": 0.0, "remaining": float(cd), "status": "تحت التحصيل"})
-            st.rerun()
-    st.dataframe(pd.DataFrame(t_obj["clients"]), use_container_width=True)
-
-elif active_nav == "suppliers":
-    st.dataframe(pd.DataFrame(t_obj["suppliers"]), use_container_width=True)
-
-elif active_nav in ("coa", "ledger", "cash", "bank", "pos", "reports"):
-    rows = [{"الحساب": k, "الاسم": v["name"], "النوع": v["type"], "الرصيد": round(float(v["balance"]), 2)} for k, v in sorted(chart.items())]
-    df_r = pd.DataFrame(rows)
-    st.dataframe(df_r, use_container_width=True)
-    st.download_button("تصدير Excel/CSV", df_r.to_csv(index=False).encode("utf-8-sig"), "report.csv", "text/csv")
-
-elif active_nav == "eligibility":
-    c1, c2, c3 = st.columns(3)
-    sec = c1.selectbox("القطاع", ["حكومي", "خاص"])
-    sal = c2.number_input("الراتب", min_value=0.0, value=14000.0, step=500.0)
-    inst = c3.number_input("الأقساط الحالية", min_value=0.0, value=2500.0, step=250.0)
-    res = [{"الجهة": n, "الفئة": c["cat"], "القسط المتاح": round(max(0.0, sal * (c["gov_dbr"] if sec == "حكومي" else c["priv_dbr"]) - inst), 2)} for n, c in SAUDI_ENTITIES.items()]
-    st.dataframe(pd.DataFrame(res), use_container_width=True)
-
-elif active_nav in ("partners", "profit_dist"):
-    net_p = rev - exp
-    p_rows = [{"الشريك": p["name"], "النسبة %": p["share_pct"], "رأس المال": p["capital"], "حصة الربح": round(net_p * p["share_pct"] / 100.0, 2), "المسحوبات": p["withdrawn"]} for p in t_obj["partners"]]
-    st.dataframe(pd.DataFrame(p_rows), use_container_width=True)
-
-elif active_nav == "files":
-    up = st.file_uploader("إرفاق مستند داعم")
-    if up and can_edit:
-        t_obj["files"].append({"name": up.name, "size_kb": round(len(up.getvalue()) / 1024, 1), "uploaded_by": sess["username"]})
-    st.dataframe(pd.DataFrame(t_obj["files"]), use_container_width=True)
-
-elif active_nav == "settings":
-    st.subheader("تغيير كلمة المرور (Change Password)")
-    if user_rec:
-        with st.form("change_pw_form"):
-            cur_pw = st.text_input("كلمة المرور الحالية", type="password")
-            new_pw = st.text_input("كلمة المرور الجديدة", type="password")
-            conf_pw = st.text_input("تأكيد كلمة المرور الجديدة", type="password")
-            mfa_toggle = st.checkbox("تفعيل التحقق الثنائي MFA", value=bool(user_rec.get("mfa_enabled")))
-            if st.form_submit_button("حفظ كلمة المرور وإبطال الجلسات الأخرى"):
-                if not verify_password(cur_pw, user_rec["password_hash"]):
-                    st.error("كلمة المرور الحالية غير صحيحة.")
-                elif new_pw != conf_pw:
-                    st.error("تأكيد كلمة المرور غير مطابق.")
-                else:
-                    ok, msg = validate_password_strength(new_pw)
-                    if not ok:
-                        st.error(msg)
-                    else:
-                        user_rec["password_history"].insert(0, datetime.now().strftime("%Y-%m-%d %H:%M"))
-                        user_rec["password_hash"] = hash_password(new_pw)
-                        user_rec["mfa_enabled"] = mfa_toggle
-                        user_rec["session_epoch"] += 1
-                        audit_log(t_obj, sess["username"], "PASSWORD_CHANGED")
-                        st.session_state.session = None
-                        st.success("تم تغيير كلمة المرور وتفعيلها فوراً.")
-                        st.rerun()
-
-    st.subheader("إدارة حسابات المحاسبين والصلاحيات")
-    st.dataframe(pd.DataFrame([{"المستخدم": u["username"], "الدور": u["role"], "نشط": u["active"], "مقفل": u["locked"], "آخر دخول": u["last_login"]} for u in t_obj["users"]]), use_container_width=True)
-    with st.form("manage_acc"):
-        nu = st.text_input("اسم مستخدم محاسب جديد")
-        npw = st.text_input("كلمة مرور أولية", type="password")
-        nperms = st.multiselect("الصلاحيات", [k for k, _, _ in NAV_ITEMS], default=["dashboard", "receipts", "payments", "reports"])
-        if st.form_submit_button("إنشاء حساب محاسب", disabled=not can_edit) and nu.strip() and npw:
-            ok, msg = validate_password_strength(npw)
-            if ok:
-                t_obj["users"].append({"username": nu.strip(), "password_hash": hash_password(npw), "role": "Accountant", "active": True, "must_change_password": False, "mfa_enabled": False, "failed_attempts": 0, "locked": False, "session_epoch": 1, "permissions": nperms, "last_login": "لم يسجل بعد", "login_history": [], "password_history": []})
-                audit_log(t_obj, sess["username"], "CREATE_USER", nu.strip())
+        if submit_login:
+            u = username.strip()
+            rec = next((x for x in db["users"] if x["username"] == u), None)
+            if not rec:
+                st.error("اسم المستخدم غير موجود.")
+            elif not rec.get("active", True):
+                st.error("الحساب معطل.")
+            elif rec.get("locked", False):
+                st.error("الحساب مقفل؛ يرجى التواصل مع المدير.")
+            elif verify_pw(password, rec["password_hash"]):
+                rec["failed_attempts"] = 0
+                rec["last_login"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+                rec["session_epoch"] += 1
+                st.session_state.auth_user = {
+                    "username": rec["username"],
+                    "role": rec["role"],
+                    "epoch": rec["session_epoch"],
+                    "permissions": list(rec["permissions"]),
+                }
                 st.rerun()
             else:
-                st.error(msg)
+                rec["failed_attempts"] = int(rec.get("failed_attempts", 0)) + 1
+                if rec["failed_attempts"] >= 5:
+                    rec["locked"] = True
+                st.error("كلمة المرور غير صحيحة.")
+    st.stop()
 
-    target_u = st.selectbox("تحكم بحساب موجود", [u["username"] for u in t_obj["users"]])
-    u_obj = next(u for u in t_obj["users"] if u["username"] == target_u)
-    b1, b2, b3 = st.columns(3)
-    if b1.button("تفعيل / تعطيل"): u_obj["active"] = not u_obj["active"]; st.rerun()
-    if b2.button("فك القفل"): u_obj["failed_attempts"] = 0; u_obj["locked"] = False; st.rerun()
-    if b3.button("إعادة تعيين كلمة مرور عشوائية"):
-        tmp = secrets.token_urlsafe(8)
-        u_obj["password_hash"] = hash_password(tmp)
-        u_obj["session_epoch"] += 1
-        st.info(f"كلمة المرور الجديدة لـ {target_u}: `{tmp}`")
+# ==============================================================================
+# 4. التحقق من الجلسة وإجبار تغيير كلمة المرور المؤقتة
+# ==============================================================================
+auth = st.session_state.auth_user
+user_obj = next((x for x in db["users"] if x["username"] == auth["username"]), None)
+if not user_obj or auth["epoch"] != user_obj["session_epoch"]:
+    st.session_state.auth_user = None
+    st.rerun()
 
-    st.subheader("سجل التدقيق (Audit Log)")
-    st.dataframe(pd.DataFrame(t_obj["audit_logs"]), use_container_width=True)
+if user_obj.get("must_change_pw"):
+    st.warning("تنبيه أمني: يجب تغيير كلمة المرور المؤقتة قبل متابعة العمل في النظام.")
+    with st.form("force_pw_change"):
+        cur_p = st.text_input("كلمة المرور الحالية", type="password")
+        new_p = st.text_input("كلمة المرور الجديدة", type="password")
+        conf_p = st.text_input("تأكيد كلمة المرور الجديدة", type="password")
+        if st.form_submit_button("💾 حفظ كلمة المرور الجديدة"):
+            if not verify_pw(cur_p, user_obj["password_hash"]):
+                st.error("كلمة المرور الحالية غير صحيحة.")
+            elif new_p != conf_p:
+                st.error("تأكيد كلمة المرور غير مطابق.")
+            else:
+                ok, msg = check_pw_strength(new_p)
+                if not ok:
+                    st.error(msg)
+                else:
+                    user_obj["pw_history"].insert(0, datetime.now().strftime("%Y-%m-%d %H:%M"))
+                    user_obj["password_hash"] = hash_pw(new_p)
+                    user_obj["must_change_pw"] = False
+                    user_obj["session_epoch"] += 1
+                    st.session_state.auth_user = None
+                    st.success("تم تحديث كلمة المرور بنجاح؛ أعد تسجيل الدخول.")
+                    st.rerun()
+    st.stop()
+
+# ==============================================================================
+# 5. القائمة الجانبية والترويسة (أيقونات واضحة وصلاحيات فعلية)
+# ==============================================================================
+allowed = set(auth["permissions"]) if auth["role"] != "Admin" else {m[0] for m in MODULES}
+nav_options = [m[0] for m in MODULES if m[0] in allowed]
+nav_labels = {m[0]: (m[1] if lang == "ar" else m[2]) for m in MODULES}
+
+with st.sidebar:
+    st.markdown(f"### 🏦 {org['name']}")
+    st.caption(f"المستخدم: **{auth['username']}** ({auth['role']})")
+    st.session_state.theme = st.selectbox("المظهر", ["light", "dark"], index=0 if st.session_state.theme == "light" else 1)
+    selected_nav = st.radio("الوحدات المحاسبية", nav_options, format_func=lambda k: nav_labels[k], help="اختر القسم المطلوب")
+    st.markdown("---")
+    if st.button("🚪 تسجيل الخروج", use_container_width=True, help="إنهاء الجلسة الحالية"):
+        st.session_state.auth_user = None
+        st.rerun()
+
+st.markdown(f'<div class="smacc-bar"><h3 style="margin:0;">{html.escape(nav_labels[selected_nav])}</h3><small>{html.escape(org["name"])} | آخر دخول: {user_obj["last_login"]}</small></div>', unsafe_allow_html=True)
+
+chart = db["chart"]
+rev_tot = sum(float(v["balance"]) for k, v in chart.items() if k.startswith("4"))
+exp_tot = sum(float(v["balance"]) for k, v in chart.items() if k.startswith("5"))
+net_profit = rev_tot - exp_tot
+cash_tot = float(chart["1101"]["balance"]) + float(chart["1102"]["balance"]) + float(chart["1103"]["balance"])
+
+# ==============================================================================
+# 6. الوحدات التشغيلية
+# ==============================================================================
+if selected_nav == "dashboard":
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("💳 السيولة (صندوق/بنك/شبكة)", f"{cash_tot:,.2f} {DEFAULT_CURRENCY}")
+    c2.metric("📥 إجمالي الإيرادات", f"{rev_tot:,.2f} {DEFAULT_CURRENCY}")
+    c3.metric("📈 صافي الربح", f"{net_profit:,.2f} {DEFAULT_CURRENCY}")
+    c4.metric("👥 عدد العملاء", len(db["customers"]))
+    st.subheader("🧾 آخر القيود المرحلة")
+    st.dataframe(pd.DataFrame(db["journal"][-10:]), use_container_width=True)
+
+elif selected_nav == "customers":
+    with st.form("add_customer_form", clear_on_submit=True):
+        c1, c2, c3, c4 = st.columns(4)
+        cname = c1.text_input("اسم العميل")
+        cphone = c2.text_input("الجوال")
+        csec = c3.selectbox("القطاع", ["حكومي", "خاص"])
+        csal = c4.number_input("الراتب الشهري", min_value=0.0, step=500.0)
+        c5, c6, c7, c8 = st.columns(4)
+        cinst = c5.number_input("الأقساط الحالية", min_value=0.0, step=200.0)
+        cobl = c6.number_input("التزامات أخرى", min_value=0.0, step=200.0)
+        csimah = c7.selectbox("سمة", ["منتظم", "متأخر بسيط", "متعثر"])
+        cdebt = c8.number_input("إجمالي الدين", min_value=0.0, step=1000.0)
+        if st.form_submit_button("➕ حفظ العميل"):
+            if cname.strip():
+                db["customers"].append({
+                    "code": f"CL-{len(db['customers'])+1:03d}",
+                    "name": cname.strip(),
+                    "phone": cphone.strip(),
+                    "sector": csec,
+                    "salary": float(csal),
+                    "installments": float(cinst),
+                    "obligations": float(cobl),
+                    "simah": csimah,
+                    "debt": float(cdebt),
+                    "paid": 0.0,
+                    "remaining": float(cdebt),
+                })
+                st.success("تمت إضافة العميل.")
+                st.rerun()
+    st.dataframe(pd.DataFrame(db["customers"]), use_container_width=True)
+
+elif selected_nav == "providers":
+    col_b, col_f = st.columns(2)
+    with col_b:
+        st.subheader("🏦 قائمة البنوك (قابلة للبحث والتعديل)")
+        b_search = st.text_input("بحث في البنوك", key="b_search")
+        b_names = [k for k in db["banks"] if b_search.strip().lower() in k.lower()]
+        st.dataframe(pd.DataFrame([{"البنك": k, **v} for k, v in db["banks"].items() if k in b_names]), use_container_width=True)
+        with st.form("add_bank"):
+            bn = st.text_input("اسم البنك")
+            bapr = st.number_input("النسبة السنوية %", min_value=0.0, value=4.5)
+            bmin = st.number_input("الحد الأدنى للراتب", min_value=0.0, value=4500.0)
+            bprod = st.text_input("المنتج التمويلي", value="التمويل الشخصي")
+            if st.form_submit_button("➕ إضافة / تحديث بنك") and bn.strip():
+                db["banks"][bn.strip()] = {"sector_gov_dbr": 0.45, "sector_priv_dbr": 0.3333, "min_salary": float(bmin), "apr": float(bapr), "max_months": 60, "product": bprod.strip()}
+                st.rerun()
+        del_b = st.selectbox("حذف بنك", [""] + list(db["banks"].keys()))
+        if del_b and st.button("🗑️ حذف البنك المختار"):
+            db["banks"].pop(del_b, None)
+            st.rerun()
+
+    with col_f:
+        st.subheader("🏢 قائمة شركات التمويل (قابلة للبحث والتعديل)")
+        f_search = st.text_input("بحث في شركات التمويل", key="f_search")
+        f_names = [k for k in db["finance_companies"] if f_search.strip().lower() in k.lower()]
+        st.dataframe(pd.DataFrame([{"شركة التمويل": k, **v} for k, v in db["finance_companies"].items() if k in f_names]), use_container_width=True)
+        with st.form("add_fin"):
+            fn = st.text_input("اسم شركة التمويل")
+            fapr = st.number_input("النسبة السنوية %", min_value=0.0, value=8.0, key="fapr")
+            fmin = st.number_input("الحد الأدنى للراتب", min_value=0.0, value=4000.0, key="fmin")
+            fprod = st.text_input("المنتج التمويلي", value="التمويل الفوري", key="fprod")
+            if st.form_submit_button("➕ إضافة / تحديث شركة تمويل") and fn.strip():
+                db["finance_companies"][fn.strip()] = {"sector_gov_dbr": 0.45, "sector_priv_dbr": 0.3333, "min_salary": float(fmin), "apr": float(fapr), "max_months": 48, "product": fprod.strip()}
+                st.rerun()
+        del_f = st.selectbox("حذف شركة تمويل", [""] + list(db["finance_companies"].keys()))
+        if del_f and st.button("🗑️ حذف شركة التمويل المختارة"):
+            db["finance_companies"].pop(del_f, None)
+            st.rerun()
+
+elif selected_nav == "eligibility":
+    customer_names = [c["name"] for c in db["customers"]]
+    with st.form("eligibility_calc_form"):
+        c1, c2, c3 = st.columns(3)
+        cust_pick = c1.selectbox("اختيار عميل مسجل", ["عميل جديد"] + customer_names)
+        cust_name = c2.text_input("اسم العميل", value="" if cust_pick == "عميل جديد" else cust_pick)
+        sector = c3.selectbox("قطاع العمل", ["حكومي", "خاص"])
+
+        c4, c5, c6, c7 = st.columns(4)
+        salary = c4.number_input("الراتب الشهري", min_value=0.0, value=15000.0, step=500.0)
+        installments = c5.number_input("الأقساط الشهرية القائمة", min_value=0.0, value=2000.0, step=200.0)
+        obligations = c6.number_input("التزامات مالية أخرى", min_value=0.0, value=0.0, step=200.0)
+        simah = c7.selectbox("تقرير سمة (الائتماني)", ["منتظم", "متأخر بسيط", "متعثر"])
+
+        c8, c9, c10 = st.columns(3)
+        desired_amt = c8.number_input("المبلغ التمويلي المطلوب", min_value=0.0, value=150000.0, step=5000.0)
+        months = c9.slider("مدة التمويل (أشهر)", min_value=12, max_value=60, value=48, step=6)
+        provider_type = c10.radio("نوع الجهة", ["بنك", "شركة تمويل"], horizontal=True)
+
+        search_q = st.text_input("بحث سريع عن بنك أو شركة تمويل")
+        pool = db["banks"] if provider_type == "بنك" else db["finance_companies"]
+        filtered = [k for k in pool.keys() if search_q.strip().lower() in k.lower()] or list(pool.keys())
+        p1, p2 = st.columns(2)
+        provider_name = p1.selectbox("الجهة التمويلية المختارة", filtered)
+        product_name = p2.text_input("المنتج التمويلي", value=pool[provider_name].get("product", "تمويل شخصي"))
+
+        run_calc = st.form_submit_button("🧮 احتساب الأهلية وإصدار التقرير", use_container_width=True)
+        if run_calc:
+            final_name = cust_name.strip() or (cust_pick if cust_pick != "عميل جديد" else "عميل غير مسمى")
+            rep = calculate_financing_report(
+                customer_name=final_name,
+                salary=salary,
+                installments=installments,
+                obligations=obligations,
+                simah_status=simah,
+                sector=sector,
+                desired_amount=desired_amt,
+                months=months,
+                product=product_name,
+                provider_type=provider_type,
+                provider_name=provider_name,
+                cfg=pool[provider_name],
+            )
+            db["eligibility_reports"].insert(0, rep)
+            st.session_state["last_fin_report"] = rep
+
+    if "last_fin_report" in st.session_state:
+        render_financing_report(st.session_state["last_fin_report"], org)
+
+elif selected_nav in ("receipts", "payments", "journals"):
+    default_v = {"receipts": "سند قبض", "payments": "سند صرف", "journals": "قيد يومية"}[selected_nav]
+    acc_opts = {f"{k} - {v['name']}": k for k, v in sorted(chart.items())}
+    with st.form("voucher_form", clear_on_submit=True):
+        c1, c2, c3, c4 = st.columns(4)
+        vtype = c1.selectbox("نوع السند", ["سند قبض", "سند صرف", "قيد يومية"], index=["سند قبض", "سند صرف", "قيد يومية"].index(default_v))
+        vdate = c2.date_input("التاريخ", value=date.today())
+        party = c3.text_input("اسم العميل / المستفيد")
+        amt = c4.number_input("المبلغ", min_value=0.0, step=100.0)
+        c5, c6, c7 = st.columns(3)
+        dr_k = c5.selectbox("حساب مدين", list(acc_opts.keys()))
+        cr_k = c6.selectbox("حساب دائن", list(acc_opts.keys()), index=min(6, len(acc_opts) - 1))
+        desc = c7.text_input("البيان")
+        if st.form_submit_button("💾 حفظ وترحيل السند") and amt > 0:
+            v_no = f"V-{len(db['vouchers'])+1:04d}"
+            db["vouchers"].append({
+                "voucher_no": v_no,
+                "date": vdate.isoformat(),
+                "type": vtype,
+                "party": party.strip(),
+                "debit_acc": acc_opts[dr_k],
+                "credit_acc": acc_opts[cr_k],
+                "amount": float(amt),
+                "desc": desc.strip(),
+                "created_by": auth["username"],
+            })
+            rebuild_ledger(db)
+            st.success(f"تم ترحيل السند {v_no}.")
+            st.rerun()
+    st.dataframe(pd.DataFrame(db["journal"]), use_container_width=True)
+
+elif selected_nav in ("ledger", "cash_bank_pos", "reports"):
+    rows = [{"الحساب": k, "الاسم": v["name"], "النوع": v["type"], "الرصيد": round(float(v["balance"]), 2)} for k, v in sorted(chart.items())]
+    df_acc = pd.DataFrame(rows)
+    st.dataframe(df_acc, use_container_width=True)
+    st.download_button("⬇️ تصدير التقرير CSV", df_acc.to_csv(index=False).encode("utf-8-sig"), "accounting_report.csv", "text/csv")
+
+elif selected_nav == "partners":
+    p_rows = [{"الشريك": p["name"], "النسبة %": p["share_pct"], "رأس المال": p["capital"], "حصة الربح المقدرة": round(net_profit * p["share_pct"] / 100.0, 2), "المسحوبات": p["withdrawn"]} for p in db["partners"]]
+    st.dataframe(pd.DataFrame(p_rows), use_container_width=True)
+
+elif selected_nav == "users":
+    if auth["role"] != "Admin":
+        st.error("إدارة المستخدمين متاحة لمدير النظام فقط.")
+    else:
+        st.dataframe(pd.DataFrame([{"المستخدم": u["username"], "الدور": u["role"], "نشط": u["active"], "مقفل": u["locked"], "إجبار التغيير": u["must_change_pw"], "آخر دخول": u["last_login"]} for u in db["users"]]), use_container_width=True)
+        with st.form("create_user_form"):
+            c1, c2, c3 = st.columns(3)
+            nu = c1.text_input("اسم مستخدم محاسب جديد")
+            npw = c2.text_input("كلمة مرور أولية", type="password")
+            nrole = c3.selectbox("الدور", ["Accountant", "Admin"])
+            nperms = st.multiselect("الصلاحيات", [m[0] for m in MODULES], default=["dashboard", "customers", "eligibility", "receipts", "payments", "reports"])
+            if st.form_submit_button("➕ إنشاء مستخدم") and nu.strip() and npw:
+                ok, msg = check_pw_strength(npw)
+                if ok:
+                    db["users"].append({"username": nu.strip(), "password_hash": hash_pw(npw), "role": nrole, "active": True, "must_change_pw": True, "failed_attempts": 0, "locked": False, "session_epoch": 1, "permissions": nperms, "last_login": "لم يسجل بعد", "pw_history": []})
+                    st.rerun()
+                else:
+                    st.error(msg)
+        pick_u = st.selectbox("إدارة مستخدم", [u["username"] for u in db["users"]])
+        u_rec = next(u for u in db["users"] if u["username"] == pick_u)
+        b1, b2, b3 = st.columns(3)
+        if b1.button("تفعيل / تعطيل"): u_rec["active"] = not u_rec["active"]; st.rerun()
+        if b2.button("فك القفل"): u_rec["locked"] = False; u_rec["failed_attempts"] = 0; st.rerun()
+        if b3.button("إعادة تعيين كلمة مرور"):
+            tmp = "Temp@12345"
+            u_rec["password_hash"] = hash_pw(tmp)
+            u_rec["must_change_pw"] = True
+            u_rec["session_epoch"] += 1
+            st.info(f"تمت إعادة التعيين إلى `{tmp}` مع إجبار التغيير عند الدخول.")
+
+elif selected_nav == "settings":
+    st.subheader("🔑 تغيير كلمة المرور")
+    with st.form("self_pw_form"):
+        cur = st.text_input("كلمة المرور الحالية", type="password")
+        nw = st.text_input("كلمة المرور الجديدة", type="password")
+        cf = st.text_input("تأكيد كلمة المرور الجديدة", type="password")
+        if st.form_submit_button("💾 حفظ كلمة المرور"):
+            if not verify_pw(cur, user_obj["password_hash"]):
+                st.error("كلمة المرور الحالية غير صحيحة.")
+            elif nw != cf:
+                st.error("غير متطابقة.")
+            else:
+                ok, msg = check_pw_strength(nw)
+                if not ok:
+                    st.error(msg)
+                else:
+                    user_obj["password_hash"] = hash_pw(nw)
+                    user_obj["must_change_pw"] = False
+                    user_obj["session_epoch"] += 1
+                    st.session_state.auth_user = None
+                    st.success("تم التغيير بنجاح.")
+                    st.rerun()
+
+    st.subheader("🏢 بيانات المنشأة")
+    with st.form("org_form"):
+        c1, c2 = st.columns(2)
+        oname = c1.text_input("اسم المنشأة", value=org["name"])
+        ocr = c2.text_input("السجل التجاري", value=org["cr"])
+        logo = st.file_uploader("الشعار", type=["png", "jpg", "jpeg"])
+        if st.form_submit_button("حفظ المنشأة"):
+            org["name"] = oname.strip() or org["name"]
+            org["cr"] = ocr.strip()
+            if logo:
+                org["logo_b64"] = base64.b64encode(logo.getvalue()).decode("utf-8")
+            st.rerun()
+
+    st.download_button("💾 نسخ احتياطي JSON", json.dumps(db, ensure_ascii=False, indent=2).encode("utf-8"), f"sadad_backup_{date.today().isoformat()}.json", "application/json")
