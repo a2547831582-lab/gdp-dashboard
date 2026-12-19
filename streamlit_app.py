@@ -850,7 +850,7 @@ elif menu == "💰 الشركاء وروابط الدخول":
                     p_code = f"3101{len(tenant_data['partners'])+1:03d}"
                     tenant_data["chart"][p_code] = {"name": f"رأس مال الشريك ({p_name.strip()})", "type": "حقوق ملكية", "balance_type": "دائن", "opening_balance": float(p_cap), "balance": float(p_cap)}
 partner_seed = f"{tenant_id}-{p_name}-{len(tenant_data['partners'])}".encode("utf-8")
-                    tok = f"P-{hashlib.sha256(partner_seed).hexdigest()[:8].upper()}"
+ tok = f"P-{hashlib.sha256(partner_seed).hexdigest()[:8].upper()}"
                     tenant_data["partners"].append({
                         "name": p_name.strip(),
                         "phone": p_phone.strip(),
