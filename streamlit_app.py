@@ -20,6 +20,10 @@ st.set_page_config(
 DB_PATH = os.environ.get("SADAD_DB_PATH", "/tmp/sadad_guarantee_zero.db")
 CURRENCY = "ر.س"
 
+KIND_AR = {"receipt": "سند قبض", "payment": "سند صرف"}
+STATUS_AR = {"Draft": "مسودة", "Posted": "مرحّل", "Cancelled": "ملغي"}
+PROVIDER_KIND_AR = {"bank": "بنك", "finance": "شركة تمويل"}
+
 BANKS_SEED = [
     ("مصرف الراجحي", "التمويل الشخصي", 0.45, 0.3333, 4000.0, 4.25, 60, 1.0, 5000.0, 2000000.0),
     ("البنك الأهلي السعودي (SNB)", "التمويل الشخصي المرابح", 0.45, 0.3333, 5000.0, 4.45, 60, 1.0, 5000.0, 2500000.0),
@@ -42,7 +46,7 @@ FINANCE_SEED = [
 COA_SEED = [
     ("1101", "الصندوق الرئيسي", "أصول", "مدين", 0.0),
     ("1102", "البنك الرئيسي", "أصول", "مدين", 0.0),
-    ("1103", "الشبكة / POS", "أصول", "مدين", 0.0),
+    ("1103", "الشبكة / نقاط البيع", "أصول", "مدين", 0.0),
     ("1201", "ذمم العملاء", "أصول", "مدين", 0.0),
     ("2101", "التزامات وجهات تمويلية", "خصوم", "دائن", 0.0),
     ("3100", "رأس المال", "حقوق ملكية", "دائن", 0.0),
@@ -224,8 +228,8 @@ def init_db(conn: sqlite3.Connection) -> None:
         cur.executemany(
             "INSERT INTO users (username, password_hash, role, active, must_change_pw) VALUES (?, ?, ?, 1, 0)",
             [
-                ("admin", hash_pw("Admin@12345"), "Admin"),
-                ("accountant", hash_pw("Accountant@12345"), "Accountant"),
+                ("admin", hash_pw("Admin@12345"), "مدير النظام"),
+                ("accountant", hash_pw("Accountant@12345"), "محاسب"),
             ],
         )
 
@@ -377,6 +381,7 @@ def apply_style() -> None:
             .box { background: #FFFFFF; color: #0F172A; border: 2px solid #0F2942; border-radius: 6px; padding: 16px; margin-top: 10px; }
             .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(160px, 1fr)); gap: 10px; margin: 10px 0 14px; }
             .kpi { background: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 6px; padding: 10px 12px; }
+            .empty-box { background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 6px; padding: 16px; text-align: center; color: #64748B; font-weight: 600; }
             @media print { [data-testid="stSidebar"], .stButton, .stDownloadButton, header, footer { display: none !important; } .stApp { background: #FFFFFF !important; } }
         </style>
         """,
@@ -384,9 +389,16 @@ def apply_style() -> None:
     )
 
 
+def render_table_ar(df: pd.DataFrame, empty_msg: str = "لا توجد سجلات لعرضها") -> None:
+    if df.empty:
+        st.markdown(f'<div class="empty-box">{html.escape(empty_msg)}</div>', unsafe_allow_html=True)
+    else:
+        st.dataframe(df, use_container_width=True, hide_index=True)
+
+
 def render_printable_voucher(vrow: pd.Series, org_row: sqlite3.Row, acc_names: dict[str, str]) -> str:
-    v_title = "سند قبض" if vrow["kind"] == "receipt" else "سند صرف"
-    status_ar = {"Draft": "مسودة", "Posted": "مرحّل", "Cancelled": "ملغي"}.get(str(vrow["status"]), str(vrow["status"]))
+    v_title = KIND_AR.get(str(vrow["kind"]), str(vrow["kind"]))
+    status_ar = STATUS_AR.get(str(vrow["status"]), str(vrow["status"]))
     acc_label = f"{vrow['acc_code']} - {acc_names.get(str(vrow['acc_code']), '')}"
     off_label = f"{vrow['offset_code']} - {acc_names.get(str(vrow['offset_code']), '')}"
     return f"""
@@ -419,7 +431,7 @@ def render_printable_voucher(vrow: pd.Series, org_row: sqlite3.Row, acc_names: d
                     <h2 style="margin:0;color:#0F2942;">{html.escape(org_row['name'])}</h2>
                     <div style="font-size:13px;color:#475569;">سجل تجاري: {html.escape(org_row['cr_number'])} | هاتف: {html.escape(org_row['phone'])} | {html.escape(org_row['address'])}</div>
                 </div>
-                <div class="title">{v_title}</div>
+                <div class="title">{html.escape(v_title)}</div>
             </div>
             <table class="grid">
                 <tr>
@@ -474,26 +486,29 @@ if qp_token and hmac.compare_digest(str(qp_token), org["mgmt_report_token"]):
     c1, c2, c3 = st.columns(3)
     c1.metric("الصندوق (1101)", f"{bals.get('1101', 0):,.2f} {CURRENCY}")
     c2.metric("البنك (1102)", f"{bals.get('1102', 0):,.2f} {CURRENCY}")
-    c3.metric("الشبكة (1103)", f"{bals.get('1103', 0):,.2f} {CURRENCY}")
-    st.dataframe(
-        pd.read_sql_query(
-            "SELECT created_at, customer_name, provider_kind, provider_name, status_text, estimated_amount, monthly_installment, total_profit, net_received, dbr_pct FROM assessments ORDER BY id DESC",
-            conn,
-        ),
-        use_container_width=True,
+    c3.metric("الشبكة / نقاط البيع (1103)", f"{bals.get('1103', 0):,.2f} {CURRENCY}")
+    df_ar_q = pd.read_sql_query(
+        """SELECT created_at AS "التاريخ والوقت", customer_name AS "العميل", provider_kind AS "نوع الجهة",
+                  provider_name AS "الجهة", status_text AS "الحالة", estimated_amount AS "المبلغ التقديري",
+                  monthly_installment AS "القسط الشهري", total_profit AS "ربح التمويل",
+                  net_received AS "صافي النازل", dbr_pct AS "نسبة التحمل %"
+           FROM assessments ORDER BY id DESC""",
+        conn,
     )
-    st.dataframe(
-        pd.read_sql_query(
-            "SELECT customer_name, tx_ref, realized_date, profit_amount, collected_amount, (profit_amount - collected_amount) AS remaining FROM customer_profits ORDER BY id DESC",
-            conn,
-        ),
-        use_container_width=True,
+    render_table_ar(df_ar_q, "لا توجد كشوف أهلية مسجلة")
+    df_cp_q = pd.read_sql_query(
+        """SELECT customer_name AS "العميل", tx_ref AS "المرجع", realized_date AS "التاريخ",
+                  profit_amount AS "الربح المحقق", collected_amount AS "المبلغ المحصل",
+                  (profit_amount - collected_amount) AS "المتبقي"
+           FROM customer_profits ORDER BY id DESC""",
+        conn,
     )
+    render_table_ar(df_cp_q, "لا توجد أرباح عملاء مسجلة")
     st.stop()
 
 st.session_state.setdefault("user", None)
 if st.session_state.user is None:
-    st.markdown(f'<div class="hdr"><h3 style="margin:0;">🏛️ {html.escape(org["name"])}</h3><small>SQLite: {html.escape(DB_PATH)}</small></div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="hdr"><h3 style="margin:0;">🏛️ {html.escape(org["name"])}</h3><small>قاعدة البيانات: {html.escape(DB_PATH)}</small></div>', unsafe_allow_html=True)
     st.info("الدخول: `admin` / `Admin@12345` أو `accountant` / `Accountant@12345`")
     with st.form("login"):
         u = st.text_input("اسم المستخدم", value="admin")
@@ -538,18 +553,36 @@ if nav == "dashboard":
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("الصندوق (1101)", f"{bals.get('1101', 0):,.2f} {CURRENCY}")
     c2.metric("البنك (1102)", f"{bals.get('1102', 0):,.2f} {CURRENCY}")
-    c3.metric("الشبكة (1103)", f"{bals.get('1103', 0):,.2f} {CURRENCY}")
+    c3.metric("الشبكة / نقاط البيع (1103)", f"{bals.get('1103', 0):,.2f} {CURRENCY}")
     c4.metric("صافي الربح", f"{rev - exp:,.2f} {CURRENCY}")
     st.subheader("آخر كشوف الأهلية")
     df_a = pd.read_sql_query(
-        "SELECT id, created_at, customer_name, provider_kind, provider_name, status_text, estimated_amount, monthly_installment, total_profit FROM assessments ORDER BY id DESC LIMIT 15",
+        """SELECT id AS "م", created_at AS "التاريخ والوقت", customer_name AS "العميل",
+                  provider_kind AS "نوع الجهة", provider_name AS "الجهة", status_text AS "الحالة",
+                  estimated_amount AS "المبلغ التقديري", monthly_installment AS "القسط الشهري",
+                  total_profit AS "ربح التمويل"
+           FROM assessments ORDER BY id DESC LIMIT 15""",
         conn,
     )
-    st.dataframe(df_a, use_container_width=True)
+    render_table_ar(df_a, "لا توجد كشوف أهلية مسجلة")
 
 elif nav == "customers":
     df_c = pd.read_sql_query("SELECT * FROM customers ORDER BY id DESC", conn)
-    st.dataframe(df_c, use_container_width=True)
+    df_c_view = df_c.rename(columns={
+        "id": "م",
+        "code": "الرمز",
+        "name": "الاسم",
+        "phone": "الجوال",
+        "sector": "القطاع",
+        "salary": "الراتب",
+        "installments": "الأقساط",
+        "obligations": "التزامات أخرى",
+        "simah": "سمة",
+        "total_debt": "إجمالي الدين",
+        "paid_amount": "المدفوع",
+        "notes": "ملاحظات",
+    })
+    render_table_ar(df_c_view, "لا يوجد عملاء مسجلون")
     t1, t2, t3 = st.tabs(["➕ إضافة عميل", "✏️ تعديل عميل", "🗑️ حذف عميل"])
     with t1:
         with st.form("c_add", clear_on_submit=True):
@@ -605,8 +638,8 @@ elif nav == "eligibility":
     cust_map = {f"{c['code']} - {c['name']}": c for c in custs}
 
     col_b, col_f = st.columns(2)
-    bank_opts = {f"{r['name']} — {r['product']} (APR {r['apr']}%)": r for r in banks}
-    fin_opts = {f"{r['name']} — {r['product']} (APR {r['apr']}%)": r for r in fins}
+    bank_opts = {f"{r['name']} — {r['product']} (نسبة {r['apr']}%)": r for r in banks}
+    fin_opts = {f"{r['name']} — {r['product']} (نسبة {r['apr']}%)": r for r in fins}
     b_pick = col_b.selectbox("قائمة البنوك", ["— عدم الاختيار —"] + list(bank_opts.keys()))
     f_pick = col_f.selectbox("قائمة شركات التمويل", ["— عدم الاختيار —"] + list(fin_opts.keys()))
 
@@ -669,7 +702,7 @@ elif nav == "eligibility":
             f"""<div class="box">
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
                 <h4 style="margin:0;">{html.escape(r['provider_kind'])}: {html.escape(r['provider_name'])} — {html.escape(r['product'])}</h4>
-                <strong>{badge} | APR {r['apr']}% | {r['months']} شهر</strong>
+                <strong>{badge} | معدل {r['apr']}% | {r['months']} شهر</strong>
             </div>
             <hr/>
             <div class="kpi-grid">
@@ -696,30 +729,50 @@ elif nav == "eligibility":
                 st.success("تمت إضافة ربح المكتب إلى تقرير الشركاء.")
 
     st.subheader("سجل كشوف الأهلية")
-    st.dataframe(
-        pd.read_sql_query(
-            "SELECT id, created_at, customer_name, provider_kind, provider_name, status_text, estimated_amount, monthly_installment, total_profit, dbr_pct FROM assessments ORDER BY id DESC",
-            conn,
-        ),
-        use_container_width=True,
+    df_elig_hist = pd.read_sql_query(
+        """SELECT id AS "م", created_at AS "التاريخ والوقت", customer_name AS "العميل",
+                  provider_kind AS "نوع الجهة", provider_name AS "الجهة", status_text AS "الحالة",
+                  estimated_amount AS "المبلغ التقديري", monthly_installment AS "القسط الشهري",
+                  total_profit AS "ربح التمويل", dbr_pct AS "نسبة التحمل %"
+           FROM assessments ORDER BY id DESC""",
+        conn,
     )
+    render_table_ar(df_elig_hist, "لا توجد كشوف أهلية مسجلة")
 
 elif nav == "providers":
     df_p = pd.read_sql_query(
         "SELECT id, kind, name, product, gov_dbr, priv_dbr, min_salary, apr, max_months, fee_pct, fee_cap, max_amount, active FROM providers ORDER BY kind, name",
         conn,
     )
-    st.dataframe(df_p, use_container_width=True)
+    df_p_view = df_p.copy()
+    df_p_view["kind"] = df_p_view["kind"].map(lambda k: PROVIDER_KIND_AR.get(k, k))
+    df_p_view["active"] = df_p_view["active"].map(lambda v: "نشط" if int(v) == 1 else "موقوف")
+    df_p_view = df_p_view.rename(columns={
+        "id": "م",
+        "kind": "النوع",
+        "name": "الاسم",
+        "product": "المنتج",
+        "gov_dbr": "حد التحمل حكومي",
+        "priv_dbr": "حد التحمل خاص",
+        "min_salary": "الحد الأدنى للراتب",
+        "apr": "النسبة %",
+        "max_months": "أقصى مدة (أشهر)",
+        "fee_pct": "الرسوم %",
+        "fee_cap": "سقف الرسوم",
+        "max_amount": "أقصى مبلغ",
+        "active": "الحالة",
+    })
+    render_table_ar(df_p_view, "لا توجد جهات تمويلية مسجلة")
 
     p_add, p_edit, p_del = st.tabs(["➕ إضافة جهة", "✏️ تعديل جهة", "🗑️ حذف جهة"])
 
     with p_add:
         with st.form("p_add_form", clear_on_submit=True):
             c1, c2, c3, c4 = st.columns(4)
-            kind = c1.selectbox("النوع", ["bank", "finance"], format_func=lambda k: "بنك" if k == "bank" else "شركة تمويل")
+            kind = c1.selectbox("النوع", ["bank", "finance"], format_func=lambda k: PROVIDER_KIND_AR.get(k, k))
             name = c2.text_input("الاسم")
             prod = c3.text_input("المنتج", value="التمويل الشخصي")
-            apr = c4.number_input("APR %", min_value=0.0, value=5.0, step=0.1)
+            apr = c4.number_input("النسبة السنوية %", min_value=0.0, value=5.0, step=0.1)
             c5, c6, c7, c8 = st.columns(4)
             gov_dbr = c5.number_input("حد التحمل حكومي", min_value=0.0, max_value=1.0, value=0.45, step=0.01, format="%.4f")
             priv_dbr = c6.number_input("حد التحمل خاص", min_value=0.0, max_value=1.0, value=0.3333, step=0.01, format="%.4f")
@@ -756,15 +809,10 @@ elif nav == "providers":
             prow = df_p[df_p["id"] == pid].iloc[0]
             with st.form("p_edit_form"):
                 c1, c2, c3, c4 = st.columns(4)
-                kind = c1.selectbox(
-                    "النوع",
-                    ["bank", "finance"],
-                    index=0 if prow["kind"] == "bank" else 1,
-                    format_func=lambda k: "بنك" if k == "bank" else "شركة تمويل",
-                )
+                kind = c1.selectbox("النوع", ["bank", "finance"], index=0 if prow["kind"] == "bank" else 1, format_func=lambda k: PROVIDER_KIND_AR.get(k, k))
                 name = c2.text_input("الاسم", value=str(prow["name"]))
                 prod = c3.text_input("المنتج", value=str(prow["product"]))
-                apr = c4.number_input("APR %", min_value=0.0, value=float(prow["apr"]), step=0.1)
+                apr = c4.number_input("النسبة السنوية %", min_value=0.0, value=float(prow["apr"]), step=0.1)
                 c5, c6, c7, c8 = st.columns(4)
                 gov_dbr = c5.number_input("حد التحمل حكومي", min_value=0.0, max_value=1.0, value=float(prow["gov_dbr"]), step=0.01, format="%.4f")
                 priv_dbr = c6.number_input("حد التحمل خاص", min_value=0.0, max_value=1.0, value=float(prow["priv_dbr"]), step=0.01, format="%.4f")
@@ -811,6 +859,24 @@ elif nav == "vouchers":
     acc_keys = list(acc_opts.keys())
     acc_names = {a["code"]: a["name"] for a in accs}
     df_v = pd.read_sql_query("SELECT * FROM vouchers ORDER BY id DESC", conn)
+    df_v_view = df_v.copy()
+    if not df_v_view.empty:
+        df_v_view["kind"] = df_v_view["kind"].map(lambda k: KIND_AR.get(k, k))
+        df_v_view["status"] = df_v_view["status"].map(lambda s: STATUS_AR.get(s, s))
+        df_v_view = df_v_view.rename(columns={
+            "id": "م",
+            "voucher_no": "رقم السند",
+            "kind": "النوع",
+            "v_date": "التاريخ",
+            "party": "العميل / المستفيد",
+            "amount": "المبلغ",
+            "method": "الطريقة",
+            "acc_code": "الحساب",
+            "offset_code": "الحساب المقابل",
+            "description": "البيان",
+            "status": "الحالة",
+            "created_by": "المستخدم",
+        })
 
     t_add, t_edit, t_del, t_rev = st.tabs([
         "➕ إضافة سند",
@@ -822,17 +888,17 @@ elif nav == "vouchers":
     with t_add:
         with st.form("v_add", clear_on_submit=True):
             c1, c2, c3, c4 = st.columns(4)
-            kind = c1.selectbox("النوع", ["receipt", "payment"], format_func=lambda k: "سند قبض" if k == "receipt" else "سند صرف")
-            v_no = c2.text_input("رقم السند", value=f"{'RV' if kind=='receipt' else 'PV'}-{conn.execute('SELECT COUNT(*) FROM vouchers').fetchone()[0]+1:04d}")
+            kind = c1.selectbox("النوع", ["receipt", "payment"], format_func=lambda k: KIND_AR.get(k, k))
+            v_no = c2.text_input("رقم السند", value=f"{'قبض' if kind=='receipt' else 'صرف'}-{conn.execute('SELECT COUNT(*) FROM vouchers').fetchone()[0]+1:04d}")
             party = c3.text_input("العميل / المستفيد")
             amt = c4.number_input("المبلغ", min_value=0.0, step=100.0)
             c5, c6, c7, c8 = st.columns(4)
             v_date = c5.date_input("التاريخ", value=date.today())
-            method = c6.selectbox("الطريقة", ["نقداً", "تحويل بنكي", "شبكة / POS"])
+            method = c6.selectbox("الطريقة", ["نقداً", "تحويل بنكي", "شبكة / نقاط البيع"])
             acc_c = acc_opts[c7.selectbox("الصندوق / البنك / الشبكة", acc_keys)]
             off_c = acc_opts[c8.selectbox("الحساب المقابل", acc_keys, index=min(6, len(acc_keys) - 1))]
             desc = st.text_input("البيان")
-            status = st.selectbox("الحالة", ["Draft", "Posted"])
+            status = st.selectbox("الحالة", ["Draft", "Posted"], format_func=lambda s: STATUS_AR.get(s, s))
             if st.form_submit_button("حفظ السند") and amt > 0 and party.strip():
                 try:
                     conn.execute(
@@ -852,11 +918,11 @@ elif nav == "vouchers":
             vid_e = st.selectbox(
                 "اختر سنداً للتعديل",
                 df_v["id"].tolist(),
-                format_func=lambda i: f"{df_v.loc[df_v['id']==i,'voucher_no'].iloc[0]} — {df_v.loc[df_v['id']==i,'party'].iloc[0]} ({df_v.loc[df_v['id']==i,'status'].iloc[0]})",
+                format_func=lambda i: f"{df_v.loc[df_v['id']==i,'voucher_no'].iloc[0]} — {df_v.loc[df_v['id']==i,'party'].iloc[0]} ({STATUS_AR.get(str(df_v.loc[df_v['id']==i,'status'].iloc[0]), '')})",
                 key="v_edit_sel",
             )
             vrow = df_v[df_v["id"] == vid_e].iloc[0]
-            methods = ["نقداً", "تحويل بنكي", "شبكة / POS"]
+            methods = ["نقداً", "تحويل بنكي", "شبكة / نقاط البيع"]
             statuses = ["Draft", "Posted", "Cancelled"]
             acc_codes = list(acc_opts.values())
             acc_idx = acc_codes.index(str(vrow["acc_code"])) if str(vrow["acc_code"]) in acc_codes else 0
@@ -867,7 +933,7 @@ elif nav == "vouchers":
                 default_d = date.today()
             with st.form("v_edit_form"):
                 c1, c2, c3, c4 = st.columns(4)
-                kind = c1.selectbox("النوع", ["receipt", "payment"], index=0 if vrow["kind"] == "receipt" else 1, format_func=lambda k: "سند قبض" if k == "receipt" else "سند صرف")
+                kind = c1.selectbox("النوع", ["receipt", "payment"], index=0 if vrow["kind"] == "receipt" else 1, format_func=lambda k: KIND_AR.get(k, k))
                 v_no = c2.text_input("رقم السند", value=str(vrow["voucher_no"]))
                 party = c3.text_input("العميل / المستفيد", value=str(vrow["party"]))
                 amt = c4.number_input("المبلغ", min_value=0.0, value=float(vrow["amount"]), step=100.0)
@@ -877,7 +943,7 @@ elif nav == "vouchers":
                 acc_c = acc_opts[c7.selectbox("الصندوق / البنك / الشبكة", acc_keys, index=acc_idx)]
                 off_c = acc_opts[c8.selectbox("الحساب المقابل", acc_keys, index=off_idx)]
                 desc = st.text_input("البيان", value=str(vrow["description"] or ""))
-                status = st.selectbox("الحالة", statuses, index=statuses.index(str(vrow["status"])) if str(vrow["status"]) in statuses else 0)
+                status = st.selectbox("الحالة", statuses, index=statuses.index(str(vrow["status"])) if str(vrow["status"]) in statuses else 0, format_func=lambda s: STATUS_AR.get(s, s))
                 if st.form_submit_button("تحديث السند") and amt > 0 and party.strip():
                     try:
                         conn.execute(
@@ -909,12 +975,12 @@ elif nav == "vouchers":
                 st.rerun()
 
     with t_rev:
-        st.dataframe(df_v, use_container_width=True)
+        render_table_ar(df_v_view, "لا توجد سندات مسجلة")
         if not df_v.empty:
             vid_p = st.selectbox(
                 "اختر سنداً للمراجعة أو الطباعة",
                 df_v["id"].tolist(),
-                format_func=lambda i: f"{df_v.loc[df_v['id']==i,'voucher_no'].iloc[0]} — {df_v.loc[df_v['id']==i,'party'].iloc[0]} ({df_v.loc[df_v['id']==i,'status'].iloc[0]})",
+                format_func=lambda i: f"{df_v.loc[df_v['id']==i,'voucher_no'].iloc[0]} — {df_v.loc[df_v['id']==i,'party'].iloc[0]} ({STATUS_AR.get(str(df_v.loc[df_v['id']==i,'status'].iloc[0]), '')})",
                 key="v_rev_sel",
             )
             c1, c2, c3 = st.columns(3)
@@ -936,33 +1002,47 @@ elif nav == "vouchers":
             vrow_p = df_v[df_v["id"] == vid_p].iloc[0]
             voucher_html = render_printable_voucher(vrow_p, org, acc_names)
             st.download_button(
-                "⬇️ تحميل السند كملف HTML للطباعة",
+                "⬇️ تحميل السند كملف للطباعة",
                 voucher_html.encode("utf-8"),
-                file_name=f"voucher_{vrow_p['voucher_no']}.html",
+                file_name=f"سند_{vrow_p['voucher_no']}.html",
                 mime="text/html",
             )
             components.html(voucher_html, height=480, scrolling=True)
 
 elif nav == "treasury":
-    tb1, tb2, tb3 = st.tabs(["💵 الصندوق (1101)", "🏧 البنك (1102)", "💳 الشبكة / POS (1103)"])
-    for tab, code, title in [(tb1, "1101", "الصندوق الرئيسي"), (tb2, "1102", "البنك الرئيسي"), (tb3, "1103", "الشبكة / POS")]:
+    tb1, tb2, tb3 = st.tabs(["💵 الصندوق (1101)", "🏧 البنك (1102)", "💳 الشبكة / نقاط البيع (1103)"])
+    for tab, code, title in [(tb1, "1101", "الصندوق الرئيسي"), (tb2, "1102", "البنك الرئيسي"), (tb3, "1103", "الشبكة / نقاط البيع")]:
         with tab:
             st.metric(title, f"{bals.get(code, 0):,.2f} {CURRENCY}")
             df_t = pd.read_sql_query(
-                "SELECT voucher_no, kind, v_date, party, amount, method, status, description FROM vouchers WHERE acc_code=? ORDER BY id DESC",
+                """SELECT voucher_no AS "رقم السند", kind AS "النوع", v_date AS "التاريخ",
+                          party AS "العميل / المستفيد", amount AS "المبلغ", method AS "الطريقة",
+                          status AS "الحالة", description AS "البيان"
+                   FROM vouchers WHERE acc_code=? ORDER BY id DESC""",
                 conn,
                 params=(code,),
             )
-            st.dataframe(df_t, use_container_width=True)
+            if not df_t.empty:
+                df_t["النوع"] = df_t["النوع"].map(lambda k: KIND_AR.get(k, k))
+                df_t["الحالة"] = df_t["الحالة"].map(lambda s: STATUS_AR.get(s, s))
+            render_table_ar(df_t, "لا توجد حركات مسجلة لهذا الحساب")
 
 elif nav == "journals":
-    df_j = pd.read_sql_query("SELECT * FROM journal_entries ORDER BY id DESC", conn)
-    st.dataframe(df_j, use_container_width=True)
+    df_j = pd.read_sql_query(
+        """SELECT id AS "م", jv_no AS "رقم القيد", j_date AS "التاريخ", debit_code AS "مدين",
+                  credit_code AS "دائن", amount AS "المبلغ", description AS "البيان",
+                  status AS "الحالة", created_by AS "المستخدم"
+           FROM journal_entries ORDER BY id DESC""",
+        conn,
+    )
+    if not df_j.empty:
+        df_j["الحالة"] = df_j["الحالة"].map(lambda s: STATUS_AR.get(s, s))
+    render_table_ar(df_j, "لا توجد قيود يومية مسجلة")
     accs = conn.execute("SELECT code, name FROM accounts ORDER BY code").fetchall()
     acc_opts = {f"{a['code']} - {a['name']}": a["code"] for a in accs}
     with st.form("j_add", clear_on_submit=True):
         c1, c2, c3, c4 = st.columns(4)
-        jv_no = c1.text_input("رقم القيد", value=f"JV-{conn.execute('SELECT COUNT(*) FROM journal_entries').fetchone()[0]+1:04d}")
+        jv_no = c1.text_input("رقم القيد", value=f"قيد-{conn.execute('SELECT COUNT(*) FROM journal_entries').fetchone()[0]+1:04d}")
         dr = acc_opts[c2.selectbox("مدين", list(acc_opts.keys()))]
         cr = acc_opts[c3.selectbox("دائن", list(acc_opts.keys()), index=min(1, len(acc_opts) - 1))]
         amt = c4.number_input("المبلغ", min_value=0.0, step=100.0)
@@ -981,14 +1061,30 @@ elif nav == "journals":
 elif nav == "accounts":
     df_a = pd.read_sql_query("SELECT * FROM accounts ORDER BY code", conn)
     df_a["current_balance"] = df_a["code"].map(lambda c: round(bals.get(c, 0.0), 2))
-    st.dataframe(df_a, use_container_width=True)
-    st.download_button("⬇️ تصدير ميزان المراجعة CSV", df_a.to_csv(index=False).encode("utf-8-sig"), "trial_balance.csv", "text/csv")
+    df_a_view = df_a.rename(columns={
+        "code": "رقم الحساب",
+        "name": "اسم الحساب",
+        "acc_type": "النوع",
+        "bal_type": "طبيعة الرصيد",
+        "opening_bal": "الرصيد الافتتاحي",
+        "current_balance": "الرصيد الحالي",
+    })
+    render_table_ar(df_a_view, "لا توجد حسابات مسجلة")
+    st.download_button("⬇️ تصدير ميزان المراجعة (CSV)", df_a_view.to_csv(index=False).encode("utf-8-sig"), "ميزان_المراجعة.csv", "text/csv")
 
 elif nav == "partners":
     df_pt = pd.read_sql_query("SELECT * FROM partners ORDER BY id", conn)
     total_share = float(df_pt["share_pct"].sum()) if not df_pt.empty else 0.0
     st.subheader("الشركاء والنسب")
-    st.dataframe(df_pt, use_container_width=True)
+    df_pt_view = df_pt.rename(columns={
+        "id": "م",
+        "name": "اسم الشريك",
+        "phone": "الجوال",
+        "share_pct": "النسبة %",
+        "capital": "رأس المال",
+        "withdrawn": "المسحوبات",
+    })
+    render_table_ar(df_pt_view, "لا يوجد شركاء مسجلون")
     if not df_pt.empty and abs(total_share - 100.0) > 0.01:
         st.warning(f"مجموع نسب الشركاء الحالي {total_share:.2f}% (يفضل أن يساوي 100%).")
 
@@ -1059,7 +1155,7 @@ elif nav == "partners":
     with st.form("cp_add", clear_on_submit=True):
         c1, c2, c3, c4 = st.columns(4)
         cpick = c1.selectbox("العميل", list(cmap.keys()) if cmap else ["— لا يوجد عميل —"])
-        tx_ref = c2.text_input("رقم العملية", value="FIN-101")
+        tx_ref = c2.text_input("رقم العملية", value="عملية-101")
         p_amt = c3.number_input("الربح المحقق", min_value=0.0, step=500.0)
         c_amt = c4.number_input("المبلغ المحصل", min_value=0.0, step=500.0)
         notes = st.text_input("ملاحظات")
@@ -1074,28 +1170,32 @@ elif nav == "partners":
 
     st.subheader("تقرير أرباح العملاء وتوزيع الشركاء")
     df_cp = pd.read_sql_query(
-        "SELECT id, customer_code, customer_name, tx_ref, realized_date, profit_amount, collected_amount, (profit_amount - collected_amount) AS remaining_profit, notes FROM customer_profits ORDER BY id DESC",
+        """SELECT id AS "م", customer_code AS "رمز العميل", customer_name AS "العميل",
+                  tx_ref AS "المرجع", realized_date AS "التاريخ", profit_amount AS "الربح المحقق",
+                  collected_amount AS "المبلغ المحصل", (profit_amount - collected_amount) AS "المتبقي",
+                  notes AS "ملاحظات"
+           FROM customer_profits ORDER BY id DESC""",
         conn,
     )
-    st.dataframe(df_cp, use_container_width=True)
+    render_table_ar(df_cp, "لا توجد أرباح عملاء مسجلة")
     if not df_cp.empty and not df_pt.empty:
         rows = []
         for _, cp in df_cp.iterrows():
             for _, pt in df_pt.iterrows():
                 pct = float(pt["share_pct"]) / 100.0
                 rows.append({
-                    "العميل": cp["customer_name"],
-                    "المرجع": cp["tx_ref"],
-                    "ربح العميل": cp["profit_amount"],
-                    "المبلغ المحصل": cp["collected_amount"],
+                    "العميل": cp["العميل"],
+                    "المرجع": cp["المرجع"],
+                    "ربح العميل": cp["الربح المحقق"],
+                    "المبلغ المحصل": cp["المبلغ المحصل"],
                     "الشريك": pt["name"],
                     "النسبة %": pt["share_pct"],
-                    "حصة من الربح": round(float(cp["profit_amount"]) * pct, 2),
-                    "حصة من المحصل": round(float(cp["collected_amount"]) * pct, 2),
+                    "حصة من الربح": round(float(cp["الربح المحقق"]) * pct, 2),
+                    "حصة من المحصل": round(float(cp["المبلغ المحصل"]) * pct, 2),
                 })
         df_dist = pd.DataFrame(rows)
-        st.dataframe(df_dist, use_container_width=True)
-        st.download_button("⬇️ تصدير تقرير الشركاء CSV", df_dist.to_csv(index=False).encode("utf-8-sig"), "partners_profits.csv", "text/csv")
+        render_table_ar(df_dist, "لا يوجد توزيع أرباح")
+        st.download_button("⬇️ تصدير تقرير الشركاء (CSV)", df_dist.to_csv(index=False).encode("utf-8-sig"), "تقرير_الشركاء.csv", "text/csv")
 
 elif nav == "settings":
     st.code(f"?report_token={org['mgmt_report_token']}")
