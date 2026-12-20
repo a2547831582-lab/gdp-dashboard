@@ -317,10 +317,13 @@ def calc_eligibility(
         reasons.append(f"تجاوز سقف الجهة ({p['max_amount']:,.0f} {CURRENCY})")
 
     ok = len(reasons) == 0
-    if ok and float(req_amt) > 0:
-        est_amt = min(float(req_amt), max_elig, float(p["max_amount"]))
-    elif ok and float(req_amt) == 0:
-        est_amt = 0.0
+    used_auto_cap = False
+    if ok:
+        if float(req_amt) > 0:
+            est_amt = min(float(req_amt), max_elig, float(p["max_amount"]))
+        else:
+            est_amt = min(max_elig, float(p["max_amount"]))
+            used_auto_cap = True
     else:
         est_amt = 0.0
 
@@ -329,6 +332,13 @@ def calc_eligibility(
     total_repay = m_inst * eff_m
     profit = max(0.0, total_repay - est_amt)
     net_recv = max(0.0, est_amt - fee)
+
+    if not ok:
+        reason_text = " | ".join(reasons)
+    elif used_auto_cap:
+        reason_text = "مستوفٍ للمعايير — تم التقدير تلقائياً على الحد الأقصى حسب القدرة لعدم إدخال مبلغ مطلوب"
+    else:
+        reason_text = "مستوفٍ للمعايير المسجلة (تقدير أولي)"
 
     return {
         "created_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
@@ -355,7 +365,7 @@ def calc_eligibility(
         "net_received": round(net_recv, 2),
         "eligible": 1 if ok else 0,
         "status_text": "مؤهل" if ok else "غير مؤهل",
-        "reason": "مستوفٍ للمعايير المسجلة (تقدير أولي)" if ok else " | ".join(reasons),
+        "reason": reason_text,
     }
 
 
@@ -531,7 +541,7 @@ elif nav == "eligibility":
         salary = c4.number_input("الراتب", min_value=0.0, value=float(base_c["salary"]) if base_c else 0.0, step=500.0)
         obl = c5.number_input("الالتزامات", min_value=0.0, value=float(base_c["installments"] + base_c["obligations"]) if base_c else 0.0, step=200.0)
         simah = c6.selectbox("سمة", ["منتظم", "متأخر بسيط", "متعثر"])
-        req_amt = c7.number_input("المبلغ المطلوب", min_value=0.0, value=0.0, step=5000.0)
+        req_amt = c7.number_input("المبلغ المطلوب (0 = تقدير تلقائي حسب القدرة)", min_value=0.0, value=0.0, step=5000.0)
         months = st.slider("المدة (أشهر)", 12, 60, 48, 6)
         if st.form_submit_button("احتساب كشف الأهلية", use_container_width=True):
             chosen = []
