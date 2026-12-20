@@ -317,7 +317,13 @@ def calc_eligibility(
         reasons.append(f"تجاوز سقف الجهة ({p['max_amount']:,.0f} {CURRENCY})")
 
     ok = len(reasons) == 0
-    est_amt = min(float(req_amt), max_elig, float(p["max_amount"])) if ok else 0.0
+    if ok and float(req_amt) > 0:
+        est_amt = min(float(req_amt), max_elig, float(p["max_amount"]))
+    elif ok and float(req_amt) == 0:
+        est_amt = 0.0
+    else:
+        est_amt = 0.0
+
     m_inst = (est_amt / factor) if (factor > 0 and est_amt > 0) else 0.0
     fee = min(est_amt * float(p["fee_pct"]) / 100.0, float(p["fee_cap"]))
     total_repay = m_inst * eff_m
@@ -362,6 +368,8 @@ def apply_style() -> None:
             .stApp { background: #F4F6F9; color: #0F2942; }
             .hdr { background: #0F2942; color: #FFFFFF; padding: 14px 20px; border-radius: 6px; border-bottom: 3px solid #B68D2C; margin-bottom: 14px; }
             .box { background: #FFFFFF; color: #0F172A; border: 2px solid #0F2942; border-radius: 6px; padding: 16px; margin-top: 10px; }
+            .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(160px, 1fr)); gap: 10px; margin: 10px 0 14px; }
+            .kpi { background: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 6px; padding: 10px 12px; }
             @media print { [data-testid="stSidebar"], .stButton, .stDownloadButton, header, footer { display: none !important; } .stApp { background: #FFFFFF !important; } }
         </style>
         """,
@@ -384,7 +392,7 @@ if qp_token and hmac.compare_digest(str(qp_token), org["mgmt_report_token"]):
     c3.metric("الشبكة (1103)", f"{bals.get('1103', 0):,.2f} {CURRENCY}")
     st.dataframe(
         pd.read_sql_query(
-            "SELECT created_at, customer_name, provider_kind, provider_name, status_text, estimated_amount, monthly_installment, dbr_pct FROM assessments ORDER BY id DESC",
+            "SELECT created_at, customer_name, provider_kind, provider_name, status_text, estimated_amount, monthly_installment, total_profit, net_received, dbr_pct FROM assessments ORDER BY id DESC",
             conn,
         ),
         use_container_width=True,
@@ -449,7 +457,7 @@ if nav == "dashboard":
     c4.metric("صافي الربح", f"{rev - exp:,.2f} {CURRENCY}")
     st.subheader("آخر كشوف الأهلية")
     df_a = pd.read_sql_query(
-        "SELECT id, created_at, customer_name, provider_kind, provider_name, status_text, estimated_amount, monthly_installment FROM assessments ORDER BY id DESC LIMIT 15",
+        "SELECT id, created_at, customer_name, provider_kind, provider_name, status_text, estimated_amount, monthly_installment, total_profit FROM assessments ORDER BY id DESC LIMIT 15",
         conn,
     )
     st.dataframe(df_a, use_container_width=True)
@@ -557,20 +565,51 @@ elif nav == "eligibility":
                 conn.commit()
                 st.session_state["last_reports"] = reports
 
-    for r in st.session_state.get("last_reports", []):
+    for idx, r in enumerate(st.session_state.get("last_reports", [])):
         badge = "✅ مؤهل" if r["eligible"] else "❌ غير مؤهل"
+        office_pct = st.number_input(
+            "نسبة ربح/أتعاب المكتب من المبلغ التقديري (%)",
+            min_value=0.0,
+            max_value=50.0,
+            value=10.0,
+            step=0.5,
+            key=f"office_pct_{idx}",
+        )
+        office_profit = round(float(r["estimated_amount"]) * (office_pct / 100.0), 2)
         st.markdown(
-            f"""<div class="box"><h4>{html.escape(r['provider_kind'])}: {html.escape(r['provider_name'])} — {badge}</h4>
-            <p>العميل: <strong>{html.escape(r['customer_name'])}</strong> | نسبة التحمل: <strong>{r['dbr_pct']}%</strong> (الحد: {r['dbr_cap_pct']}%) | القسط المتاح: <strong>{r['available_installment']:,.2f}</strong></p>
-            <p>التمويل التقديري: <strong>{r['estimated_amount']:,.2f}</strong> | القسط الشهري: <strong>{r['monthly_installment']:,.2f}</strong> | صافي النازل: <strong>{r['net_received']:,.2f}</strong></p>
-            <p>النتيجة: {html.escape(r['reason'])}</p></div>""",
+            f"""<div class="box">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+                <h4 style="margin:0;">{html.escape(r['provider_kind'])}: {html.escape(r['provider_name'])} — {html.escape(r['product'])}</h4>
+                <strong>{badge} | APR {r['apr']}% | {r['months']} شهر</strong>
+            </div>
+            <hr/>
+            <div class="kpi-grid">
+                <div class="kpi"><small>المبلغ التقديري</small><div style="font-size:1.2rem;font-weight:700;">{r['estimated_amount']:,.2f} {CURRENCY}</div></div>
+                <div class="kpi"><small>القسط الشهري</small><div style="font-size:1.2rem;font-weight:700;">{r['monthly_installment']:,.2f} {CURRENCY}</div></div>
+                <div class="kpi"><small>ربح التمويل (الجهة)</small><div style="font-size:1.2rem;font-weight:700;">{r['total_profit']:,.2f} {CURRENCY}</div></div>
+                <div class="kpi"><small>صافي النازل</small><div style="font-size:1.2rem;font-weight:700;">{r['net_received']:,.2f} {CURRENCY}</div></div>
+            </div>
+            <p>العميل: <strong>{html.escape(r['customer_name'])}</strong> | القطاع: <strong>{r['sector']}</strong> | سمة: <strong>{r['simah']}</strong></p>
+            <p>الراتب: <strong>{r['salary']:,.2f}</strong> | الالتزامات: <strong>{r['obligations']:,.2f}</strong> | نسبة التحمل: <strong>{r['dbr_pct']}%</strong> (الحد: {r['dbr_cap_pct']}%) | القسط المتاح: <strong>{r['available_installment']:,.2f} {CURRENCY}</strong></p>
+            <p>المطلوب: <strong>{r['requested_amount']:,.2f}</strong> | الحد الأقصى حسب القدرة: <strong>{r['max_eligible_amount']:,.2f} {CURRENCY}</strong> | إجمالي السداد: <strong>{r['total_repayment']:,.2f} {CURRENCY}</strong> | الرسوم: <strong>{r['admin_fee']:,.2f} {CURRENCY}</strong></p>
+            <p>أتعاب/ربح المكتب التقديري ({office_pct}%): <strong>{office_profit:,.2f} {CURRENCY}</strong></p>
+            <p>النتيجة: {html.escape(r['reason'])}</p>
+            </div>""",
             unsafe_allow_html=True,
         )
+        if r["eligible"] and r["estimated_amount"] > 0:
+            if st.button(f"➕ ترحيل ربح المكتب ({office_profit:,.2f} {CURRENCY}) إلى تقرير الشركاء", key=f"push_profit_{idx}"):
+                conn.execute(
+                    "INSERT INTO customer_profits (customer_code, customer_name, tx_ref, realized_date, profit_amount, collected_amount, notes, created_by) VALUES (?,?,?,?,?,?,?,?)",
+                    ("ELIG", r["customer_name"], f"ELG-{r['provider_name'][:12]}", date.today().isoformat(), office_profit, 0.0, f"من كشف أهلية ({r['provider_name']}) - قسط {r['monthly_installment']:,.2f}", user["username"]),
+                )
+                conn.commit()
+                st.success("تمت إضافة ربح المكتب إلى تقرير الشركاء.")
 
     st.subheader("سجل كشوف الأهلية")
     st.dataframe(
         pd.read_sql_query(
-            "SELECT id, created_at, customer_name, provider_kind, provider_name, status_text, estimated_amount, monthly_installment, dbr_pct FROM assessments ORDER BY id DESC",
+            "SELECT id, created_at, customer_name, provider_kind, provider_name, status_text, estimated_amount, monthly_installment, total_profit, dbr_pct FROM assessments ORDER BY id DESC",
             conn,
         ),
         use_container_width=True,
