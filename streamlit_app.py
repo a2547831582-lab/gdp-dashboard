@@ -164,6 +164,7 @@ def init_db(conn: sqlite3.Connection) -> None:
             description TEXT DEFAULT '',
             source_type TEXT NOT NULL DEFAULT 'manual',
             source_voucher_id INTEGER,
+            source_partner_id INTEGER,
             status TEXT NOT NULL DEFAULT 'Posted',
             created_by TEXT NOT NULL
         );
@@ -174,7 +175,8 @@ def init_db(conn: sqlite3.Connection) -> None:
             phone TEXT NOT NULL,
             share_pct REAL NOT NULL,
             capital REAL NOT NULL DEFAULT 0.0,
-            withdrawn REAL NOT NULL DEFAULT 0.0
+            withdrawn REAL NOT NULL DEFAULT 0.0,
+            capital_acc_code TEXT NOT NULL DEFAULT '3100'
         );
 
         CREATE TABLE IF NOT EXISTS customer_profits (
@@ -220,14 +222,21 @@ def init_db(conn: sqlite3.Connection) -> None:
         """
     )
 
-    cols = {r["name"] for r in cur.execute("PRAGMA table_info(journal_entries)").fetchall()}
-    if "source_type" not in cols:
+    jv_cols = {r["name"] for r in cur.execute("PRAGMA table_info(journal_entries)").fetchall()}
+    if "source_type" not in jv_cols:
         cur.execute("ALTER TABLE journal_entries ADD COLUMN source_type TEXT NOT NULL DEFAULT 'manual'")
-    if "source_voucher_id" not in cols:
+    if "source_voucher_id" not in jv_cols:
         cur.execute("ALTER TABLE journal_entries ADD COLUMN source_voucher_id INTEGER")
+    if "source_partner_id" not in jv_cols:
+        cur.execute("ALTER TABLE journal_entries ADD COLUMN source_partner_id INTEGER")
+
+    pt_cols = {r["name"] for r in cur.execute("PRAGMA table_info(partners)").fetchall()}
+    if "capital_acc_code" not in pt_cols:
+        cur.execute("ALTER TABLE partners ADD COLUMN capital_acc_code TEXT NOT NULL DEFAULT '3100'")
 
     cur.execute("CREATE INDEX IF NOT EXISTS idx_vouchers_acc_status ON vouchers(acc_code, status)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_jv_voucher_id ON journal_entries(source_voucher_id)")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_jv_partner_id ON journal_entries(source_partner_id)")
 
     if cur.execute("SELECT COUNT(*) FROM org_settings").fetchone()[0] == 0:
         cur.execute(
@@ -265,16 +274,60 @@ def init_db(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+def ensure_partner_account(conn: sqlite3.Connection, partner_id: int, partner_name: str) -> str:
+    row = conn.execute("SELECT capital_acc_code FROM partners WHERE id = ?", (int(partner_id),)).fetchone()
+    code = row["capital_acc_code"] if row and row["capital_acc_code"] and row["capital_acc_code"] != "3100" else f"31{int(partner_id):02d}"
+    acc_name = f"رأس مال الشريك - {partner_name.strip()}"
+    exists = conn.execute("SELECT code FROM accounts WHERE code = ?", (code,)).fetchone()
+    if exists:
+        conn.execute("UPDATE accounts SET name = ? WHERE code = ?", (acc_name, code))
+    else:
+        conn.execute(
+            "INSERT INTO accounts (code, name, acc_type, bal_type, opening_bal) VALUES (?, ?, 'حقوق ملكية', 'دائن', 0.0)",
+            (code, acc_name),
+        )
+    conn.execute("UPDATE partners SET capital_acc_code = ? WHERE id = ?", (code, int(partner_id)))
+    return code
+
+
+def sync_partner_capital_journal(conn: sqlite3.Connection, partner_id: int, debit_acc_code: str, username: str) -> None:
+    p = conn.execute("SELECT * FROM partners WHERE id = ?", (int(partner_id),)).fetchone()
+    if not p:
+        return
+    cap = float(p["capital"] or 0.0)
+    cap_acc = ensure_partner_account(conn, int(partner_id), str(p["name"]))
+    existing = conn.execute("SELECT id FROM journal_entries WHERE source_partner_id = ?", (int(partner_id),)).fetchone()
+    jv_no = f"قيد-شريك-{int(partner_id):03d}"
+    desc = f"إثبات رأس مال الشريك: {p['name']}"
+
+    if cap > 0:
+        if existing:
+            conn.execute(
+                """UPDATE journal_entries
+                   SET jv_no=?, debit_code=?, credit_code=?, amount=?, description=?, status='Posted'
+                   WHERE id=?""",
+                (jv_no, debit_acc_code, cap_acc, cap, desc, int(existing["id"])),
+            )
+        else:
+            conn.execute(
+                """INSERT INTO journal_entries
+                   (jv_no, j_date, debit_code, credit_code, amount, description, source_type, source_partner_id, status, created_by)
+                   VALUES (?,?,?,?,?,?,'partner_capital',?,'Posted',?)""",
+                (jv_no, date.today().isoformat(), debit_acc_code, cap_acc, cap, desc, int(partner_id), username),
+            )
+    else:
+        conn.execute("DELETE FROM journal_entries WHERE source_partner_id = ?", (int(partner_id),))
+
+
 def sync_voucher_journal(conn: sqlite3.Connection, voucher_id: int, username: str) -> None:
     v = conn.execute("SELECT * FROM vouchers WHERE id = ?", (int(voucher_id),)).fetchone()
     if not v:
         return
-
     dr, cr = (v["acc_code"], v["offset_code"]) if v["kind"] == "receipt" else (v["offset_code"], v["acc_code"])
     desc = f"{KIND_AR.get(v['kind'], v['kind'])} رقم {v['voucher_no']} — {v['party']}" + (f" ({v['description']})" if v["description"] else "")
     jv_no = f"قيد-{v['voucher_no']}"
-
     existing = conn.execute("SELECT id FROM journal_entries WHERE source_voucher_id = ?", (int(voucher_id),)).fetchone()
+
     if v["status"] == "Posted":
         if existing:
             conn.execute(
@@ -303,6 +356,7 @@ def zero_operational_data(conn: sqlite3.Connection) -> None:
         DELETE FROM customer_profits;
         DELETE FROM assessments;
         DELETE FROM partners;
+        DELETE FROM accounts WHERE code LIKE '31__' AND code != '3100';
         UPDATE accounts SET opening_bal = 0.0;
         """
     )
@@ -323,6 +377,76 @@ def compute_balances(conn: sqlite3.Connection) -> dict[str, float]:
         post(j["debit_code"], j["credit_code"], float(j["amount"]))
 
     return bals
+
+
+def build_trial_balance(conn: sqlite3.Connection, bals: dict[str, float]) -> pd.DataFrame:
+    accs = conn.execute("SELECT code, name, acc_type, bal_type, opening_bal FROM accounts ORDER BY code").fetchall()
+    rows = []
+    for a in accs:
+        code = a["code"]
+        dr_mv = conn.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM journal_entries WHERE status='Posted' AND debit_code=?",
+            (code,),
+        ).fetchone()[0]
+        cr_mv = conn.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM journal_entries WHERE status='Posted' AND credit_code=?",
+            (code,),
+        ).fetchone()[0]
+        close_bal = float(bals.get(code, 0.0))
+        close_dr = close_bal if (a["bal_type"] == "مدين" and close_bal >= 0) or (a["bal_type"] == "دائن" and close_bal < 0) else 0.0
+        close_cr = abs(close_bal) if close_bal < 0 else (close_bal if a["bal_type"] == "دائن" else 0.0)
+        if a["bal_type"] == "مدين":
+            close_dr = max(0.0, close_bal)
+            close_cr = max(0.0, -close_bal)
+        else:
+            close_cr = max(0.0, close_bal)
+            close_dr = max(0.0, -close_bal)
+        rows.append({
+            "رقم الحساب": code,
+            "اسم الحساب": a["name"],
+            "التصنيف": a["acc_type"],
+            "الرصيد الافتتاحي": round(float(a["opening_bal"]), 2),
+            "حركة مدين": round(float(dr_mv), 2),
+            "حركة دائن": round(float(cr_mv), 2),
+            "رصيد ختامي مدين": round(close_dr, 2),
+            "رصيد ختامي دائن": round(close_cr, 2),
+        })
+    return pd.DataFrame(rows)
+
+
+def build_ledger(conn: sqlite3.Connection, code: str, bal_type: str, opening_bal: float) -> pd.DataFrame:
+    jvs = conn.execute(
+        """SELECT j_date, jv_no, description, debit_code, credit_code, amount
+           FROM journal_entries
+           WHERE status='Posted' AND (debit_code=? OR credit_code=?)
+           ORDER BY j_date ASC, id ASC""",
+        (code, code),
+    ).fetchall()
+    running = float(opening_bal)
+    rows = [{
+        "التاريخ": "—",
+        "رقم القيد": "افتتاحي",
+        "البيان": "رصيد افتتاحي",
+        "مدين": 0.0,
+        "دائن": 0.0,
+        "الرصيد التراكمي": round(running, 2),
+    }]
+    for j in jvs:
+        dr = float(j["amount"]) if j["debit_code"] == code else 0.0
+        cr = float(j["amount"]) if j["credit_code"] == code else 0.0
+        if bal_type == "مدين":
+            running += dr - cr
+        else:
+            running += cr - dr
+        rows.append({
+            "التاريخ": j["j_date"],
+            "رقم القيد": j["jv_no"],
+            "البيان": j["description"],
+            "مدين": round(dr, 2),
+            "دائن": round(cr, 2),
+            "الرصيد التراكمي": round(running, 2),
+        })
+    return pd.DataFrame(rows)
 
 
 def calc_eligibility(
@@ -432,11 +556,7 @@ def render_table_ar(df: pd.DataFrame, empty_msg: str = "لا توجد سجلات
         st.dataframe(df, use_container_width=True, hide_index=True)
 
 
-def render_printable_voucher(vrow: pd.Series, org_row: sqlite3.Row, acc_names: dict[str, str]) -> str:
-    v_title = KIND_AR.get(str(vrow["kind"]), str(vrow["kind"]))
-    status_ar = STATUS_AR.get(str(vrow["status"]), str(vrow["status"]))
-    acc_label = f"{vrow['acc_code']} - {acc_names.get(str(vrow['acc_code']), '')}"
-    off_label = f"{vrow['offset_code']} - {acc_names.get(str(vrow['offset_code']), '')}"
+def render_printable_sheet(title: str, org_row: sqlite3.Row, body_html: str) -> str:
     return f"""
     <!DOCTYPE html>
     <html lang="ar" dir="rtl">
@@ -444,70 +564,67 @@ def render_printable_voucher(vrow: pd.Series, org_row: sqlite3.Row, acc_names: d
         <meta charset="utf-8" />
         <style>
             @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap');
-            body {{ font-family: 'IBM Plex Sans Arabic', sans-serif; background: #FFFFFF; color: #0F172A; margin: 0; padding: 16px; direction: rtl; }}
-            .sheet {{ background: #FFFFFF; border: 2px solid #0F2942; border-radius: 8px; padding: 22px 26px; max-width: 820px; margin: auto; }}
-            .top {{ display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #B68D2C; padding-bottom: 12px; margin-bottom: 18px; }}
-            .title {{ text-align: center; background: #0F2942; color: #FFFFFF; padding: 8px 22px; border-radius: 6px; font-weight: 700; font-size: 18px; }}
-            .grid {{ width: 100%; border-collapse: collapse; margin-bottom: 18px; }}
-            .grid td {{ border: 1px solid #CBD5E1; padding: 10px 12px; font-size: 14px; }}
-            .lbl {{ background: #F8FAFC; font-weight: 700; width: 22%; color: #0F2942; }}
-            .amt {{ font-size: 18px; font-weight: 700; color: #0F2942; }}
-            .sigs {{ display: flex; justify-content: space-between; margin-top: 34px; text-align: center; }}
-            .sig-box {{ width: 30%; border-top: 1px dashed #64748B; padding-top: 8px; font-size: 13px; font-weight: 600; }}
-            .btn-bar {{ text-align: left; margin-bottom: 12px; }}
-            .pbtn {{ background: #0F2942; color: #FFFFFF; border: none; padding: 8px 18px; border-radius: 6px; cursor: pointer; font-family: inherit; font-weight: 600; }}
-            @media print {{ .btn-bar {{ display: none; }} body {{ padding: 0; }} .sheet {{ border: 2px solid #000000; }} }}
+            body {{ font-family: 'IBM Plex Sans Arabic', sans-serif; background: #FFFFFF; color: #0F172A; margin: 0; padding: 14px; direction: rtl; }}
+            .sheet {{ background: #FFFFFF; border: 2px solid #0F2942; border-radius: 8px; padding: 20px 24px; max-width: 960px; margin: auto; }}
+            .top {{ display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #B68D2C; padding-bottom: 10px; margin-bottom: 16px; }}
+            .badge {{ background: #0F2942; color: #FFFFFF; padding: 7px 18px; border-radius: 6px; font-weight: 700; }}
+            table {{ width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 13px; }}
+            th, td {{ border: 1px solid #CBD5E1; padding: 8px 10px; text-align: right; }}
+            th {{ background: #F8FAFC; color: #0F2942; font-weight: 700; }}
+            .sigs {{ display: flex; justify-content: space-between; margin-top: 28px; text-align: center; }}
+            .sig-box {{ width: 30%; border-top: 1px dashed #64748B; padding-top: 6px; font-size: 12px; font-weight: 600; }}
+            .pbtn {{ background: #0F2942; color: #FFFFFF; border: none; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-family: inherit; margin-bottom: 10px; }}
+            @media print {{ .pbtn {{ display: none; }} body {{ padding: 0; }} .sheet {{ border: 2px solid #000; }} }}
         </style>
     </head>
     <body>
-        <div class="btn-bar"><button class="pbtn" onclick="window.print()">🖨️ طباعة السند</button></div>
+        <button class="pbtn" onclick="window.print()">🖨️ طباعة التقرير</button>
         <div class="sheet">
             <div class="top">
                 <div>
                     <h2 style="margin:0;color:#0F2942;">{html.escape(org_row['name'])}</h2>
-                    <div style="font-size:13px;color:#475569;">سجل تجاري: {html.escape(org_row['cr_number'])} | هاتف: {html.escape(org_row['phone'])} | {html.escape(org_row['address'])}</div>
+                    <div style="font-size:12px;color:#475569;">سجل تجاري: {html.escape(org_row['cr_number'])} | هاتف: {html.escape(org_row['phone'])} | {html.escape(org_row['address'])}</div>
                 </div>
-                <div class="title">{html.escape(v_title)}</div>
+                <div class="badge">{html.escape(title)}</div>
             </div>
-            <table class="grid">
-                <tr>
-                    <td class="lbl">رقم السند</td>
-                    <td><strong>{html.escape(str(vrow['voucher_no']))}</strong></td>
-                    <td class="lbl">التاريخ</td>
-                    <td>{html.escape(str(vrow['v_date']))}</td>
-                </tr>
-                <tr>
-                    <td class="lbl">العميل / المستفيد</td>
-                    <td><strong>{html.escape(str(vrow['party']))}</strong></td>
-                    <td class="lbl">الحالة</td>
-                    <td>{html.escape(status_ar)}</td>
-                </tr>
-                <tr>
-                    <td class="lbl">المبلغ</td>
-                    <td class="amt">{float(vrow['amount']):,.2f} {CURRENCY}</td>
-                    <td class="lbl">طريقة الدفع</td>
-                    <td>{html.escape(str(vrow['method']))}</td>
-                </tr>
-                <tr>
-                    <td class="lbl">الصندوق / البنك / الشبكة</td>
-                    <td>{html.escape(acc_label)}</td>
-                    <td class="lbl">الحساب المقابل</td>
-                    <td>{html.escape(off_label)}</td>
-                </tr>
-                <tr>
-                    <td class="lbl">البيان</td>
-                    <td colspan="3">{html.escape(str(vrow['description'] or '—'))}</td>
-                </tr>
-            </table>
+            {body_html}
             <div class="sigs">
-                <div class="sig-box">توقيع المحاسب<br/><br/>___________________</div>
-                <div class="sig-box">توقيع المدير<br/><br/>___________________</div>
-                <div class="sig-box">توقيع المستلم<br/><br/>___________________</div>
+                <div class="sig-box">توقيع المحاسب<br/><br/>_________________</div>
+                <div class="sig-box">توقيع المدير<br/><br/>_________________</div>
+                <div class="sig-box">اعتماد الشركاء<br/><br/>_________________</div>
             </div>
         </div>
     </body>
     </html>
     """
+
+
+def df_to_html_table(df: pd.DataFrame) -> str:
+    if df.empty:
+        return "<p style='text-align:center;color:#64748B;'>لا توجد بيانات</p>"
+    ths = "".join(f"<th>{html.escape(str(c))}</th>" for c in df.columns)
+    trs = []
+    for _, r in df.iterrows():
+        tds = "".join(f"<td>{html.escape(f'{v:,.2f}' if isinstance(v, float) else str(v))}</td>" for v in r)
+        trs.append(f"<tr>{tds}</tr>")
+    return f"<table><thead><tr>{ths}</tr></thead><tbody>{''.join(trs)}</tbody></table>"
+
+
+def render_printable_voucher(vrow: pd.Series, org_row: sqlite3.Row, acc_names: dict[str, str]) -> str:
+    v_title = KIND_AR.get(str(vrow["kind"]), str(vrow["kind"]))
+    status_ar = STATUS_AR.get(str(vrow["status"]), str(vrow["status"]))
+    acc_label = f"{vrow['acc_code']} - {acc_names.get(str(vrow['acc_code']), '')}"
+    off_label = f"{vrow['offset_code']} - {acc_names.get(str(vrow['offset_code']), '')}"
+    body = f"""
+    <table>
+        <tr><th>رقم السند</th><td><strong>{html.escape(str(vrow['voucher_no']))}</strong></td><th>التاريخ</th><td>{html.escape(str(vrow['v_date']))}</td></tr>
+        <tr><th>العميل / المستفيد</th><td><strong>{html.escape(str(vrow['party']))}</strong></td><th>الحالة</th><td>{html.escape(status_ar)}</td></tr>
+        <tr><th>المبلغ</th><td><strong>{float(vrow['amount']):,.2f} {CURRENCY}</strong></td><th>الطريقة</th><td>{html.escape(str(vrow['method']))}</td></tr>
+        <tr><th>الصندوق / البنك / الشبكة</th><td>{html.escape(acc_label)}</td><th>الحساب المقابل</th><td>{html.escape(off_label)}</td></tr>
+        <tr><th>البيان</th><td colspan="3">{html.escape(str(vrow['description'] or '—'))}</td></tr>
+    </table>
+    """
+    return render_printable_sheet(v_title, org_row, body)
 
 
 conn = get_conn(DB_PATH)
@@ -523,23 +640,7 @@ if qp_token and hmac.compare_digest(str(qp_token), org["mgmt_report_token"]):
     c1.metric("الصندوق (1101)", f"{bals.get('1101', 0):,.2f} {CURRENCY}")
     c2.metric("البنك (1102)", f"{bals.get('1102', 0):,.2f} {CURRENCY}")
     c3.metric("الشبكة / نقاط البيع (1103)", f"{bals.get('1103', 0):,.2f} {CURRENCY}")
-    df_ar_q = pd.read_sql_query(
-        """SELECT created_at AS "التاريخ والوقت", customer_name AS "العميل", provider_kind AS "نوع الجهة",
-                  provider_name AS "الجهة", status_text AS "الحالة", estimated_amount AS "المبلغ التقديري",
-                  monthly_installment AS "القسط الشهري", total_profit AS "ربح التمويل",
-                  net_received AS "صافي النازل", dbr_pct AS "نسبة التحمل %"
-           FROM assessments ORDER BY id DESC""",
-        conn,
-    )
-    render_table_ar(df_ar_q, "لا توجد كشوف أهلية مسجلة")
-    df_cp_q = pd.read_sql_query(
-        """SELECT customer_name AS "العميل", tx_ref AS "المرجع", realized_date AS "التاريخ",
-                  profit_amount AS "الربح المحقق", collected_amount AS "المبلغ المحصل",
-                  (profit_amount - collected_amount) AS "المتبقي"
-           FROM customer_profits ORDER BY id DESC""",
-        conn,
-    )
-    render_table_ar(df_cp_q, "لا توجد أرباح عملاء مسجلة")
+    render_table_ar(build_trial_balance(conn, bals), "لا توجد حسابات")
     st.stop()
 
 st.session_state.setdefault("user", None)
@@ -569,6 +670,7 @@ NAV = [
     ("treasury", "💳 الصندوق والبنك والشبكة"),
     ("journals", "📒 القيود اليومية"),
     ("accounts", "🌳 شجرة الحسابات"),
+    ("reports", "📑 التقارير المالية (ميزان/أستاذ/دخل/مركز)"),
     ("partners", "🤝 الشركاء وتقرير الأرباح"),
     ("settings", "⚙️ الإعدادات ورابط الإدارة"),
 ]
@@ -885,25 +987,18 @@ elif nav == "vouchers":
                         "INSERT INTO vouchers (voucher_no, kind, v_date, party, amount, method, acc_code, offset_code, description, status, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                         (v_no.strip(), kind, v_date.isoformat(), party.strip(), float(amt), method, acc_c, off_c, desc.strip(), status, user["username"]),
                     )
-                    vid_new = cur.lastrowid
-                    sync_voucher_journal(conn, int(vid_new), user["username"])
+                    sync_voucher_journal(conn, int(cur.lastrowid), user["username"])
                     conn.commit()
-                    st.success("تم حفظ السند وترحيل القيد اليومي تلقائياً." if status == "Posted" else "تم حفظ السند كمسودة.")
                     st.rerun()
                 except sqlite3.IntegrityError as e:
                     conn.rollback()
-                    st.error(f"تعذر حفظ السند (تحقق من عدم تكرار رقم السند): {e}")
+                    st.error(f"تعذر حفظ السند: {e}")
 
     with t_edit:
         if df_v.empty:
             st.info("لا توجد سندات للتعديل.")
         else:
-            vid_e = st.selectbox(
-                "اختر سنداً للتعديل",
-                df_v["id"].tolist(),
-                format_func=lambda i: f"{df_v.loc[df_v['id']==i,'voucher_no'].iloc[0]} — {df_v.loc[df_v['id']==i,'party'].iloc[0]} ({STATUS_AR.get(str(df_v.loc[df_v['id']==i,'status'].iloc[0]), '')})",
-                key="v_edit_sel",
-            )
+            vid_e = st.selectbox("اختر سنداً للتعديل", df_v["id"].tolist(), format_func=lambda i: f"{df_v.loc[df_v['id']==i,'voucher_no'].iloc[0]} — {df_v.loc[df_v['id']==i,'party'].iloc[0]}", key="v_edit_sel")
             vrow = df_v[df_v["id"] == vid_e].iloc[0]
             methods = ["نقداً", "تحويل بنكي", "شبكة / نقاط البيع"]
             statuses = ["Draft", "Posted", "Cancelled"]
@@ -928,47 +1023,29 @@ elif nav == "vouchers":
                 desc = st.text_input("البيان", value=str(vrow["description"] or ""))
                 status = st.selectbox("الحالة", statuses, index=statuses.index(str(vrow["status"])) if str(vrow["status"]) in statuses else 0, format_func=lambda s: STATUS_AR.get(s, s))
                 if st.form_submit_button("تحديث السند") and amt > 0 and party.strip():
-                    try:
-                        conn.execute(
-                            """UPDATE vouchers
-                               SET voucher_no=?, kind=?, v_date=?, party=?, amount=?, method=?, acc_code=?, offset_code=?, description=?, status=?
-                               WHERE id=?""",
-                            (v_no.strip(), kind, v_date.isoformat(), party.strip(), float(amt), method, acc_c, off_c, desc.strip(), status, int(vid_e)),
-                        )
-                        sync_voucher_journal(conn, int(vid_e), user["username"])
-                        conn.commit()
-                        st.success("تم تحديث السند ومزامنة القيد اليومي.")
-                        st.rerun()
-                    except sqlite3.IntegrityError as e:
-                        conn.rollback()
-                        st.error(f"تعذر تحديث السند: {e}")
+                    conn.execute(
+                        """UPDATE vouchers SET voucher_no=?, kind=?, v_date=?, party=?, amount=?, method=?, acc_code=?, offset_code=?, description=?, status=? WHERE id=?""",
+                        (v_no.strip(), kind, v_date.isoformat(), party.strip(), float(amt), method, acc_c, off_c, desc.strip(), status, int(vid_e)),
+                    )
+                    sync_voucher_journal(conn, int(vid_e), user["username"])
+                    conn.commit()
+                    st.rerun()
 
     with t_del:
         if df_v.empty:
             st.info("لا توجد سندات للحذف.")
         else:
-            vid_d = st.selectbox(
-                "اختر سنداً للحذف",
-                df_v["id"].tolist(),
-                format_func=lambda i: f"{df_v.loc[df_v['id']==i,'voucher_no'].iloc[0]} — {df_v.loc[df_v['id']==i,'party'].iloc[0]} ({df_v.loc[df_v['id']==i,'amount'].iloc[0]:,.2f} {CURRENCY})",
-                key="v_del_sel",
-            )
+            vid_d = st.selectbox("اختر سنداً للحذف", df_v["id"].tolist(), format_func=lambda i: f"{df_v.loc[df_v['id']==i,'voucher_no'].iloc[0]} — {df_v.loc[df_v['id']==i,'party'].iloc[0]}", key="v_del_sel")
             if st.button("تأكيد حذف السند نهائياً", type="primary"):
                 conn.execute("DELETE FROM journal_entries WHERE source_voucher_id=?", (int(vid_d),))
                 conn.execute("DELETE FROM vouchers WHERE id=?", (int(vid_d),))
                 conn.commit()
-                st.success("تم حذف السند وقيده اليومي.")
                 st.rerun()
 
     with t_rev:
         render_table_ar(df_v_view, "لا توجد سندات مسجلة")
         if not df_v.empty:
-            vid_p = st.selectbox(
-                "اختر سنداً للمراجعة أو الطباعة",
-                df_v["id"].tolist(),
-                format_func=lambda i: f"{df_v.loc[df_v['id']==i,'voucher_no'].iloc[0]} — {df_v.loc[df_v['id']==i,'party'].iloc[0]} ({STATUS_AR.get(str(df_v.loc[df_v['id']==i,'status'].iloc[0]), '')})",
-                key="v_rev_sel",
-            )
+            vid_p = st.selectbox("اختر سنداً للمراجعة أو الطباعة", df_v["id"].tolist(), format_func=lambda i: f"{df_v.loc[df_v['id']==i,'voucher_no'].iloc[0]} — {df_v.loc[df_v['id']==i,'party'].iloc[0]}", key="v_rev_sel")
             c1, c2, c3 = st.columns(3)
             if c1.button("ترحيل السند"):
                 conn.execute("UPDATE vouchers SET status='Posted' WHERE id=?", (int(vid_p),))
@@ -985,13 +1062,10 @@ elif nav == "vouchers":
                 conn.execute("DELETE FROM vouchers WHERE id=?", (int(vid_p),))
                 conn.commit()
                 st.rerun()
-
-            st.divider()
-            st.subheader("معاينة وطباعة السند")
             vrow_p = df_v[df_v["id"] == vid_p].iloc[0]
             voucher_html = render_printable_voucher(vrow_p, org, acc_names)
-            st.download_button("⬇️ تحميل السند كملف للطباعة", voucher_html.encode("utf-8"), file_name=f"سند_{vrow_p['voucher_no']}.html", mime="text/html")
-            components.html(voucher_html, height=480, scrolling=True)
+            st.download_button("⬇️ تحميل السند", voucher_html.encode("utf-8"), f"سند_{vrow_p['voucher_no']}.html", "text/html")
+            components.html(voucher_html, height=420, scrolling=True)
 
 elif nav == "treasury":
     tb1, tb2, tb3 = st.tabs(["💵 الصندوق (1101)", "🏧 البنك (1102)", "💳 الشبكة / نقاط البيع (1103)"])
@@ -999,30 +1073,25 @@ elif nav == "treasury":
         with tab:
             st.metric(title, f"{bals.get(code, 0):,.2f} {CURRENCY}")
             df_t = pd.read_sql_query(
-                """SELECT j.jv_no AS "رقم القيد", j.j_date AS "التاريخ", j.debit_code AS "مدين",
-                          j.credit_code AS "دائن", j.amount AS "المبلغ", j.description AS "البيان",
-                          j.status AS "الحالة"
-                   FROM journal_entries j
-                   WHERE j.debit_code=? OR j.credit_code=?
-                   ORDER BY j.id DESC""",
+                """SELECT jv_no AS "رقم القيد", j_date AS "التاريخ", debit_code AS "مدين",
+                          credit_code AS "دائن", amount AS "المبلغ", description AS "البيان"
+                   FROM journal_entries WHERE status='Posted' AND (debit_code=? OR credit_code=?) ORDER BY id DESC""",
                 conn,
                 params=(code, code),
             )
-            if not df_t.empty:
-                df_t["الحالة"] = df_t["الحالة"].map(lambda s: STATUS_AR.get(s, s))
             render_table_ar(df_t, "لا توجد حركات مسجلة لهذا الحساب")
 
 elif nav == "journals":
     df_j = pd.read_sql_query(
         """SELECT id AS "م", jv_no AS "رقم القيد", j_date AS "التاريخ", debit_code AS "مدين",
                   credit_code AS "دائن", amount AS "المبلغ", description AS "البيان",
-                  source_type AS "المصدر", status AS "الحالة", created_by AS "المستخدم"
-           FROM journal_entries ORDER BY id DESC""",
+                  source_type AS "المصدر", created_by AS "المستخدم"
+           FROM journal_entries WHERE status='Posted' ORDER BY id DESC""",
         conn,
     )
     if not df_j.empty:
-        df_j["المصدر"] = df_j["المصدر"].map(lambda s: "سند" if s == "voucher" else "يدوي")
-        df_j["الحالة"] = df_j["الحالة"].map(lambda s: STATUS_AR.get(s, s))
+        src_map = {"voucher": "سند", "partner_capital": "رأس مال شريك", "manual": "يدوي"}
+        df_j["المصدر"] = df_j["المصدر"].map(lambda s: src_map.get(s, s))
     render_table_ar(df_j, "لا توجد قيود يومية مسجلة")
     accs = conn.execute("SELECT code, name FROM accounts ORDER BY code").fetchall()
     acc_opts = {f"{a['code']} - {a['name']}": a["code"] for a in accs}
@@ -1053,57 +1122,154 @@ elif nav == "accounts":
         "bal_type": "طبيعة الرصيد", "opening_bal": "الرصيد الافتتاحي", "current_balance": "الرصيد الحالي",
     })
     render_table_ar(df_a_view, "لا توجد حسابات مسجلة")
-    st.download_button("⬇️ تصدير ميزان المراجعة (CSV)", df_a_view.to_csv(index=False).encode("utf-8-sig"), "ميزان_المراجعة.csv", "text/csv")
+    st.download_button("⬇️ تصدير شجرة الحسابات (CSV)", df_a_view.to_csv(index=False).encode("utf-8-sig"), "شجرة_الحسابات.csv", "text/csv")
+
+elif nav == "reports":
+    rt1, rt2, rt3, rt4 = st.tabs(["⚖️ ميزان المراجعة", "📖 دفتر الأستاذ", "📉 قائمة الدخل (الأرباح والخسائر)", "🏛️ المركز المالي"])
+    df_tb = build_trial_balance(conn, bals)
+
+    with rt1:
+        tot_dr = float(df_tb["رصيد ختامي مدين"].sum()) if not df_tb.empty else 0.0
+        tot_cr = float(df_tb["رصيد ختامي دائن"].sum()) if not df_tb.empty else 0.0
+        c1, c2, c3 = st.columns(3)
+        c1.metric("إجمالي مدين", f"{tot_dr:,.2f} {CURRENCY}")
+        c2.metric("إجمالي دائن", f"{tot_cr:,.2f} {CURRENCY}")
+        c3.metric("الفرق", f"{tot_dr - tot_cr:,.2f} {CURRENCY}")
+        render_table_ar(df_tb, "لا توجد حسابات")
+        st.download_button("⬇️ تصدير ميزان المراجعة", df_tb.to_csv(index=False).encode("utf-8-sig"), "ميزان_المراجعة.csv", "text/csv")
+        components.html(render_printable_sheet("ميزان المراجعة", org, df_to_html_table(df_tb)), height=420, scrolling=True)
+
+    with rt2:
+        accs = conn.execute("SELECT code, name, bal_type, opening_bal FROM accounts ORDER BY code").fetchall()
+        acc_map = {f"{a['code']} - {a['name']}": a for a in accs}
+        pick = st.selectbox("اختر الحساب", list(acc_map.keys()))
+        ar = acc_map[pick]
+        df_led = build_ledger(conn, ar["code"], ar["bal_type"], float(ar["opening_bal"]))
+        render_table_ar(df_led, "لا توجد حركات")
+        st.download_button("⬇️ تصدير دفتر الأستاذ", df_led.to_csv(index=False).encode("utf-8-sig"), f"دفتر_أستاذ_{ar['code']}.csv", "text/csv")
+        components.html(render_printable_sheet(f"دفتر الأستاذ — {pick}", org, df_to_html_table(df_led)), height=400, scrolling=True)
+
+    with rt3:
+        accs = conn.execute("SELECT code, name, acc_type FROM accounts ORDER BY code").fetchall()
+        rev_rows = [{"الحساب": f"{a['code']} - {a['name']}", "المبلغ": round(bals.get(a["code"], 0.0), 2)} for a in accs if a["acc_type"] == "إيرادات"]
+        exp_rows = [{"الحساب": f"{a['code']} - {a['name']}", "المبلغ": round(bals.get(a["code"], 0.0), 2)} for a in accs if a["acc_type"] == "مصروفات"]
+        tot_rev = sum(r["المبلغ"] for r in rev_rows)
+        tot_exp = sum(r["المبلغ"] for r in exp_rows)
+        net_inc = tot_rev - tot_exp
+        c1, c2, c3 = st.columns(3)
+        c1.metric("إجمالي الإيرادات", f"{tot_rev:,.2f} {CURRENCY}")
+        c2.metric("إجمالي المصروفات", f"{tot_exp:,.2f} {CURRENCY}")
+        c3.metric("صافي الربح / الخسارة", f"{net_inc:,.2f} {CURRENCY}")
+        st.markdown("**الإيرادات**")
+        render_table_ar(pd.DataFrame(rev_rows), "لا توجد إيرادات")
+        st.markdown("**المصروفات**")
+        render_table_ar(pd.DataFrame(exp_rows), "لا توجد مصروفات")
+        inc_html = (
+            "<h4>الإيرادات</h4>" + df_to_html_table(pd.DataFrame(rev_rows))
+            + "<h4>المصروفات</h4>" + df_to_html_table(pd.DataFrame(exp_rows))
+            + f"<p><strong>صافي الربح / الخسارة: {net_inc:,.2f} {CURRENCY}</strong></p>"
+        )
+        components.html(render_printable_sheet("قائمة الدخل (الأرباح والخسائر)", org, inc_html), height=420, scrolling=True)
+
+    with rt4:
+        accs = conn.execute("SELECT code, name, acc_type FROM accounts ORDER BY code").fetchall()
+        rev_tot = sum(bals.get(a["code"], 0.0) for a in accs if a["acc_type"] == "إيرادات")
+        exp_tot = sum(bals.get(a["code"], 0.0) for a in accs if a["acc_type"] == "مصروفات")
+        net_inc = rev_tot - exp_tot
+
+        assets = [{"الحساب": f"{a['code']} - {a['name']}", "الرصيد": round(bals.get(a["code"], 0.0), 2)} for a in accs if a["acc_type"] == "أصول"]
+        liab = [{"الحساب": f"{a['code']} - {a['name']}", "الرصيد": round(bals.get(a["code"], 0.0), 2)} for a in accs if a["acc_type"] == "خصوم"]
+        eq = [{"الحساب": f"{a['code']} - {a['name']}", "الرصيد": round(bals.get(a["code"], 0.0), 2)} for a in accs if a["acc_type"] == "حقوق ملكية"]
+        eq.append({"الحساب": "صافي ربح/خسارة الفترة", "الرصيد": round(net_inc, 2)})
+
+        tot_assets = sum(r["الرصيد"] for r in assets)
+        tot_liab_eq = sum(r["الرصيد"] for r in liab) + sum(r["الرصيد"] for r in eq)
+        c1, c2, c3 = st.columns(3)
+        c1.metric("إجمالي الأصول", f"{tot_assets:,.2f} {CURRENCY}")
+        c2.metric("إجمالي الخصوم وحقوق الملكية", f"{tot_liab_eq:,.2f} {CURRENCY}")
+        c3.metric("الفرق", f"{tot_assets - tot_liab_eq:,.2f} {CURRENCY}")
+        col_a, col_l = st.columns(2)
+        with col_a:
+            st.markdown("**الأصول**")
+            render_table_ar(pd.DataFrame(assets), "لا توجد أصول")
+        with col_l:
+            st.markdown("**الخصوم وحقوق الملكية**")
+            render_table_ar(pd.DataFrame(liab + eq), "لا توجد خصوم أو حقوق ملكية")
+        bs_html = (
+            "<h4>الأصول</h4>" + df_to_html_table(pd.DataFrame(assets))
+            + "<h4>الخصوم وحقوق الملكية</h4>" + df_to_html_table(pd.DataFrame(liab + eq))
+            + f"<p><strong>إجمالي الأصول: {tot_assets:,.2f} {CURRENCY} | إجمالي الخصوم وحقوق الملكية: {tot_liab_eq:,.2f} {CURRENCY}</strong></p>"
+        )
+        components.html(render_printable_sheet("قائمة المركز المالي", org, bs_html), height=440, scrolling=True)
 
 elif nav == "partners":
     df_pt = pd.read_sql_query("SELECT * FROM partners ORDER BY id", conn)
     total_share = float(df_pt["share_pct"].sum()) if not df_pt.empty else 0.0
     st.subheader("الشركاء والنسب")
     df_pt_view = df_pt.rename(columns={
-        "id": "م", "name": "اسم الشريك", "phone": "الجوال",
-        "share_pct": "النسبة %", "capital": "رأس المال", "withdrawn": "المسحوبات",
+        "id": "م", "name": "اسم الشريك", "phone": "الجوال", "share_pct": "النسبة %",
+        "capital": "رأس المال", "withdrawn": "المسحوبات", "capital_acc_code": "حساب رأس المال",
     })
     render_table_ar(df_pt_view, "لا يوجد شركاء مسجلون")
     if not df_pt.empty and abs(total_share - 100.0) > 0.01:
         st.warning(f"مجموع نسب الشركاء الحالي {total_share:.2f}% (يفضل أن يساوي 100%).")
 
+    accs_cash = conn.execute("SELECT code, name FROM accounts WHERE code IN ('1101','1102','1103') ORDER BY code").fetchall()
+    cash_opts = {f"{a['code']} - {a['name']}": a["code"] for a in accs_cash}
+
     pt_add, pt_edit, pt_del = st.tabs(["➕ إضافة شريك", "✏️ تعديل شريك", "🗑️ حذف شريك"])
     with pt_add:
         with st.form("pt_add_form", clear_on_submit=True):
-            c1, c2, c3, c4, c5 = st.columns(5)
+            c1, c2, c3, c4, c5, c6 = st.columns(6)
             pname = c1.text_input("اسم الشريك")
             pphone = c2.text_input("الجوال")
-            pshare = c3.number_input("النسبة %", min_value=0.0, max_value=100.0, value=0.0, step=1.0)
+            pshare = c3.number_input("النسبة %", min_value=0.0, max_value=100.0, value=0.0, step=0.01)
             pcap = c4.number_input("رأس المال", min_value=0.0, value=0.0, step=1000.0)
             pwith = c5.number_input("المسحوبات", min_value=0.0, value=0.0, step=500.0)
+            cash_dr = cash_opts[c6.selectbox("حساب إيداع رأس المال", list(cash_opts.keys()))]
             if st.form_submit_button("حفظ الشريك") and pname.strip():
-                conn.execute("INSERT INTO partners (name, phone, share_pct, capital, withdrawn) VALUES (?,?,?,?,?)", (pname.strip(), pphone.strip(), float(pshare), float(pcap), float(pwith)))
+                cur = conn.execute(
+                    "INSERT INTO partners (name, phone, share_pct, capital, withdrawn) VALUES (?,?,?,?,?)",
+                    (pname.strip(), pphone.strip(), float(pshare), float(pcap), float(pwith)),
+                )
+                sync_partner_capital_journal(conn, int(cur.lastrowid), cash_dr, user["username"])
                 conn.commit()
                 st.rerun()
+
     with pt_edit:
         if df_pt.empty:
             st.info("لا يوجد شركاء للتعديل.")
         else:
-            pid = st.selectbox("اختر شريكاً للتعديل", df_pt["id"].tolist(), format_func=lambda i: f"{df_pt.loc[df_pt['id']==i,'name'].iloc[0]} ({df_pt.loc[df_pt['id']==i,'share_pct'].iloc[0]}%)", key="pt_edit_sel")
+            pid = st.selectbox("اختر شريكاً للتعديل", df_pt["id"].tolist(), format_func=lambda i: f"{df_pt.loc[df_pt['id']==i,'name'].iloc[0]}", key="pt_edit_sel")
             prow = df_pt[df_pt["id"] == pid].iloc[0]
             with st.form("pt_edit_form"):
-                c1, c2, c3, c4, c5 = st.columns(5)
+                c1, c2, c3, c4, c5, c6 = st.columns(6)
                 pname = c1.text_input("اسم الشريك", value=str(prow["name"]))
                 pphone = c2.text_input("الجوال", value=str(prow["phone"]))
-                pshare = c3.number_input("النسبة %", min_value=0.0, max_value=100.0, value=float(prow["share_pct"]), step=1.0)
+                pshare = c3.number_input("النسبة %", min_value=0.0, max_value=100.0, value=float(prow["share_pct"]), step=0.01)
                 pcap = c4.number_input("رأس المال", min_value=0.0, value=float(prow["capital"]), step=1000.0)
                 pwith = c5.number_input("المسحوبات", min_value=0.0, value=float(prow["withdrawn"]), step=500.0)
+                cash_dr = cash_opts[c6.selectbox("حساب إيداع رأس المال", list(cash_opts.keys()))]
                 if st.form_submit_button("تحديث بيانات الشريك") and pname.strip():
-                    conn.execute("UPDATE partners SET name=?, phone=?, share_pct=?, capital=?, withdrawn=? WHERE id=?", (pname.strip(), pphone.strip(), float(pshare), float(pcap), float(pwith), int(pid)))
+                    conn.execute(
+                        "UPDATE partners SET name=?, phone=?, share_pct=?, capital=?, withdrawn=? WHERE id=?",
+                        (pname.strip(), pphone.strip(), float(pshare), float(pcap), float(pwith), int(pid)),
+                    )
+                    sync_partner_capital_journal(conn, int(pid), cash_dr, user["username"])
                     conn.commit()
                     st.rerun()
+
     with pt_del:
         if df_pt.empty:
             st.info("لا يوجد شركاء للحذف.")
         else:
-            pid = st.selectbox("اختر شريكاً للحذف", df_pt["id"].tolist(), format_func=lambda i: f"{df_pt.loc[df_pt['id']==i,'name'].iloc[0]} ({df_pt.loc[df_pt['id']==i,'share_pct'].iloc[0]}%)", key="pt_del_sel")
+            pid = st.selectbox("اختر شريكاً للحذف", df_pt["id"].tolist(), format_func=lambda i: f"{df_pt.loc[df_pt['id']==i,'name'].iloc[0]}", key="pt_del_sel")
             if st.button("تأكيد حذف الشريك", type="primary"):
+                acc_code = df_pt.loc[df_pt["id"] == pid, "capital_acc_code"].iloc[0]
+                conn.execute("DELETE FROM journal_entries WHERE source_partner_id=?", (int(pid),))
                 conn.execute("DELETE FROM partners WHERE id=?", (int(pid),))
+                if acc_code and acc_code != "3100":
+                    conn.execute("DELETE FROM accounts WHERE code=?", (str(acc_code),))
                 conn.commit()
                 st.rerun()
 
@@ -1136,6 +1302,8 @@ elif nav == "partners":
         conn,
     )
     render_table_ar(df_cp, "لا توجد أرباح عملاء مسجلة")
+
+    df_dist = pd.DataFrame()
     if not df_cp.empty and not df_pt.empty:
         rows = []
         for _, cp in df_cp.iterrows():
@@ -1151,6 +1319,13 @@ elif nav == "partners":
         df_dist = pd.DataFrame(rows)
         render_table_ar(df_dist, "لا يوجد توزيع أرباح")
         st.download_button("⬇️ تصدير تقرير الشركاء (CSV)", df_dist.to_csv(index=False).encode("utf-8-sig"), "تقرير_الشركاء.csv", "text/csv")
+
+    print_body = (
+        "<h4>الشركاء ورؤوس الأموال</h4>" + df_to_html_table(df_pt_view)
+        + "<h4>أرباح العملاء</h4>" + df_to_html_table(df_cp)
+        + "<h4>توزيع الأرباح على الشركاء</h4>" + df_to_html_table(df_dist)
+    )
+    components.html(render_printable_sheet("تقرير الشركاء وتوزيع الأرباح", org, print_body), height=460, scrolling=True)
 
 elif nav == "settings":
     st.code(f"?report_token={org['mgmt_report_token']}")
