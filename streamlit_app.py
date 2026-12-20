@@ -8,6 +8,7 @@ from datetime import date, datetime
 
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 st.set_page_config(
     page_title="مكتب ضمان السداد لتحصيل الديون",
@@ -383,6 +384,84 @@ def apply_style() -> None:
     )
 
 
+def render_printable_voucher(vrow: pd.Series, org_row: sqlite3.Row, acc_names: dict[str, str]) -> str:
+    v_title = "سند قبض" if vrow["kind"] == "receipt" else "سند صرف"
+    status_ar = {"Draft": "مسودة", "Posted": "مرحّل", "Cancelled": "ملغي"}.get(str(vrow["status"]), str(vrow["status"]))
+    acc_label = f"{vrow['acc_code']} - {acc_names.get(str(vrow['acc_code']), '')}"
+    off_label = f"{vrow['offset_code']} - {acc_names.get(str(vrow['offset_code']), '')}"
+    return f"""
+    <!DOCTYPE html>
+    <html lang="ar" dir="rtl">
+    <head>
+        <meta charset="utf-8" />
+        <style>
+            @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap');
+            body {{ font-family: 'IBM Plex Sans Arabic', sans-serif; background: #FFFFFF; color: #0F172A; margin: 0; padding: 16px; direction: rtl; }}
+            .sheet {{ background: #FFFFFF; border: 2px solid #0F2942; border-radius: 8px; padding: 22px 26px; max-width: 820px; margin: auto; }}
+            .top {{ display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #B68D2C; padding-bottom: 12px; margin-bottom: 18px; }}
+            .title {{ text-align: center; background: #0F2942; color: #FFFFFF; padding: 8px 22px; border-radius: 6px; font-weight: 700; font-size: 18px; }}
+            .grid {{ width: 100%; border-collapse: collapse; margin-bottom: 18px; }}
+            .grid td {{ border: 1px solid #CBD5E1; padding: 10px 12px; font-size: 14px; }}
+            .lbl {{ background: #F8FAFC; font-weight: 700; width: 22%; color: #0F2942; }}
+            .amt {{ font-size: 18px; font-weight: 700; color: #0F2942; }}
+            .sigs {{ display: flex; justify-content: space-between; margin-top: 34px; text-align: center; }}
+            .sig-box {{ width: 30%; border-top: 1px dashed #64748B; padding-top: 8px; font-size: 13px; font-weight: 600; }}
+            .btn-bar {{ text-align: left; margin-bottom: 12px; }}
+            .pbtn {{ background: #0F2942; color: #FFFFFF; border: none; padding: 8px 18px; border-radius: 6px; cursor: pointer; font-family: inherit; font-weight: 600; }}
+            @media print {{ .btn-bar {{ display: none; }} body {{ padding: 0; }} .sheet {{ border: 2px solid #000000; }} }}
+        </style>
+    </head>
+    <body>
+        <div class="btn-bar"><button class="pbtn" onclick="window.print()">🖨️ طباعة السند</button></div>
+        <div class="sheet">
+            <div class="top">
+                <div>
+                    <h2 style="margin:0;color:#0F2942;">{html.escape(org_row['name'])}</h2>
+                    <div style="font-size:13px;color:#475569;">سجل تجاري: {html.escape(org_row['cr_number'])} | هاتف: {html.escape(org_row['phone'])} | {html.escape(org_row['address'])}</div>
+                </div>
+                <div class="title">{v_title}</div>
+            </div>
+            <table class="grid">
+                <tr>
+                    <td class="lbl">رقم السند</td>
+                    <td><strong>{html.escape(str(vrow['voucher_no']))}</strong></td>
+                    <td class="lbl">التاريخ</td>
+                    <td>{html.escape(str(vrow['v_date']))}</td>
+                </tr>
+                <tr>
+                    <td class="lbl">العميل / المستفيد</td>
+                    <td><strong>{html.escape(str(vrow['party']))}</strong></td>
+                    <td class="lbl">الحالة</td>
+                    <td>{html.escape(status_ar)}</td>
+                </tr>
+                <tr>
+                    <td class="lbl">المبلغ</td>
+                    <td class="amt">{float(vrow['amount']):,.2f} {CURRENCY}</td>
+                    <td class="lbl">طريقة الدفع</td>
+                    <td>{html.escape(str(vrow['method']))}</td>
+                </tr>
+                <tr>
+                    <td class="lbl">الصندوق / البنك / الشبكة</td>
+                    <td>{html.escape(acc_label)}</td>
+                    <td class="lbl">الحساب المقابل</td>
+                    <td>{html.escape(off_label)}</td>
+                </tr>
+                <tr>
+                    <td class="lbl">البيان</td>
+                    <td colspan="3">{html.escape(str(vrow['description'] or '—'))}</td>
+                </tr>
+            </table>
+            <div class="sigs">
+                <div class="sig-box">توقيع المحاسب<br/><br/>___________________</div>
+                <div class="sig-box">توقيع المدير<br/><br/>___________________</div>
+                <div class="sig-box">توقيع المستلم<br/><br/>___________________</div>
+            </div>
+        </div>
+    </body>
+    </html>
+    """
+
+
 conn = get_conn(DB_PATH)
 init_db(conn)
 apply_style()
@@ -727,54 +806,142 @@ elif nav == "providers":
                 st.rerun()
 
 elif nav == "vouchers":
-    t_add, t_rev = st.tabs(["➕ إضافة سند (قبض / صرف)", "📋 قائمة السندات والمراجعة"])
+    accs = conn.execute("SELECT code, name FROM accounts ORDER BY code").fetchall()
+    acc_opts = {f"{a['code']} - {a['name']}": a["code"] for a in accs}
+    acc_keys = list(acc_opts.keys())
+    acc_names = {a["code"]: a["name"] for a in accs}
+    df_v = pd.read_sql_query("SELECT * FROM vouchers ORDER BY id DESC", conn)
+
+    t_add, t_edit, t_del, t_rev = st.tabs([
+        "➕ إضافة سند",
+        "✏️ تعديل سند",
+        "🗑️ حذف سند",
+        "🖨️ قائمة السندات والطباعة",
+    ])
+
     with t_add:
-        accs = conn.execute("SELECT code, name FROM accounts ORDER BY code").fetchall()
-        acc_opts = {f"{a['code']} - {a['name']}": a["code"] for a in accs}
         with st.form("v_add", clear_on_submit=True):
             c1, c2, c3, c4 = st.columns(4)
             kind = c1.selectbox("النوع", ["receipt", "payment"], format_func=lambda k: "سند قبض" if k == "receipt" else "سند صرف")
             v_no = c2.text_input("رقم السند", value=f"{'RV' if kind=='receipt' else 'PV'}-{conn.execute('SELECT COUNT(*) FROM vouchers').fetchone()[0]+1:04d}")
             party = c3.text_input("العميل / المستفيد")
             amt = c4.number_input("المبلغ", min_value=0.0, step=100.0)
-            c5, c6, c7 = st.columns(3)
-            method = c5.selectbox("الطريقة", ["نقداً", "تحويل بنكي", "شبكة / POS"])
-            acc_c = acc_opts[c6.selectbox("الصندوق / البنك / الشبكة", list(acc_opts.keys()))]
-            off_c = acc_opts[c7.selectbox("الحساب المقابل", list(acc_opts.keys()), index=min(6, len(acc_opts) - 1))]
+            c5, c6, c7, c8 = st.columns(4)
+            v_date = c5.date_input("التاريخ", value=date.today())
+            method = c6.selectbox("الطريقة", ["نقداً", "تحويل بنكي", "شبكة / POS"])
+            acc_c = acc_opts[c7.selectbox("الصندوق / البنك / الشبكة", acc_keys)]
+            off_c = acc_opts[c8.selectbox("الحساب المقابل", acc_keys, index=min(6, len(acc_keys) - 1))]
             desc = st.text_input("البيان")
             status = st.selectbox("الحالة", ["Draft", "Posted"])
             if st.form_submit_button("حفظ السند") and amt > 0 and party.strip():
                 try:
                     conn.execute(
                         "INSERT INTO vouchers (voucher_no, kind, v_date, party, amount, method, acc_code, offset_code, description, status, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                        (v_no.strip(), kind, date.today().isoformat(), party.strip(), amt, method, acc_c, off_c, desc.strip(), status, user["username"]),
+                        (v_no.strip(), kind, v_date.isoformat(), party.strip(), amt, method, acc_c, off_c, desc.strip(), status, user["username"]),
                     )
                     conn.commit()
+                    st.success("تم حفظ السند.")
                     st.rerun()
                 except sqlite3.IntegrityError as e:
                     st.error(f"تعذر حفظ السند: {e}")
+
+    with t_edit:
+        if df_v.empty:
+            st.info("لا توجد سندات للتعديل.")
+        else:
+            vid_e = st.selectbox(
+                "اختر سنداً للتعديل",
+                df_v["id"].tolist(),
+                format_func=lambda i: f"{df_v.loc[df_v['id']==i,'voucher_no'].iloc[0]} — {df_v.loc[df_v['id']==i,'party'].iloc[0]} ({df_v.loc[df_v['id']==i,'status'].iloc[0]})",
+                key="v_edit_sel",
+            )
+            vrow = df_v[df_v["id"] == vid_e].iloc[0]
+            methods = ["نقداً", "تحويل بنكي", "شبكة / POS"]
+            statuses = ["Draft", "Posted", "Cancelled"]
+            acc_codes = list(acc_opts.values())
+            acc_idx = acc_codes.index(str(vrow["acc_code"])) if str(vrow["acc_code"]) in acc_codes else 0
+            off_idx = acc_codes.index(str(vrow["offset_code"])) if str(vrow["offset_code"]) in acc_codes else 0
+            try:
+                default_d = date.fromisoformat(str(vrow["v_date"]))
+            except ValueError:
+                default_d = date.today()
+            with st.form("v_edit_form"):
+                c1, c2, c3, c4 = st.columns(4)
+                kind = c1.selectbox("النوع", ["receipt", "payment"], index=0 if vrow["kind"] == "receipt" else 1, format_func=lambda k: "سند قبض" if k == "receipt" else "سند صرف")
+                v_no = c2.text_input("رقم السند", value=str(vrow["voucher_no"]))
+                party = c3.text_input("العميل / المستفيد", value=str(vrow["party"]))
+                amt = c4.number_input("المبلغ", min_value=0.0, value=float(vrow["amount"]), step=100.0)
+                c5, c6, c7, c8 = st.columns(4)
+                v_date = c5.date_input("التاريخ", value=default_d)
+                method = c6.selectbox("الطريقة", methods, index=methods.index(str(vrow["method"])) if str(vrow["method"]) in methods else 0)
+                acc_c = acc_opts[c7.selectbox("الصندوق / البنك / الشبكة", acc_keys, index=acc_idx)]
+                off_c = acc_opts[c8.selectbox("الحساب المقابل", acc_keys, index=off_idx)]
+                desc = st.text_input("البيان", value=str(vrow["description"] or ""))
+                status = st.selectbox("الحالة", statuses, index=statuses.index(str(vrow["status"])) if str(vrow["status"]) in statuses else 0)
+                if st.form_submit_button("تحديث السند") and amt > 0 and party.strip():
+                    try:
+                        conn.execute(
+                            """UPDATE vouchers
+                               SET voucher_no=?, kind=?, v_date=?, party=?, amount=?, method=?, acc_code=?, offset_code=?, description=?, status=?
+                               WHERE id=?""",
+                            (v_no.strip(), kind, v_date.isoformat(), party.strip(), float(amt), method, acc_c, off_c, desc.strip(), status, int(vid_e)),
+                        )
+                        conn.commit()
+                        st.success("تم تحديث السند.")
+                        st.rerun()
+                    except sqlite3.IntegrityError as e:
+                        st.error(f"تعذر تحديث السند: {e}")
+
+    with t_del:
+        if df_v.empty:
+            st.info("لا توجد سندات للحذف.")
+        else:
+            vid_d = st.selectbox(
+                "اختر سنداً للحذف",
+                df_v["id"].tolist(),
+                format_func=lambda i: f"{df_v.loc[df_v['id']==i,'voucher_no'].iloc[0]} — {df_v.loc[df_v['id']==i,'party'].iloc[0]} ({df_v.loc[df_v['id']==i,'amount'].iloc[0]:,.2f} {CURRENCY})",
+                key="v_del_sel",
+            )
+            if st.button("تأكيد حذف السند نهائياً", type="primary"):
+                conn.execute("DELETE FROM vouchers WHERE id=?", (int(vid_d),))
+                conn.commit()
+                st.success("تم حذف السند.")
+                st.rerun()
+
     with t_rev:
-        df_v = pd.read_sql_query("SELECT * FROM vouchers ORDER BY id DESC", conn)
         st.dataframe(df_v, use_container_width=True)
         if not df_v.empty:
-            vid = st.selectbox(
-                "اختر سنداً للمراجعة",
+            vid_p = st.selectbox(
+                "اختر سنداً للمراجعة أو الطباعة",
                 df_v["id"].tolist(),
-                format_func=lambda i: f"{df_v.loc[df_v['id']==i,'voucher_no'].iloc[0]} ({df_v.loc[df_v['id']==i,'status'].iloc[0]})",
+                format_func=lambda i: f"{df_v.loc[df_v['id']==i,'voucher_no'].iloc[0]} — {df_v.loc[df_v['id']==i,'party'].iloc[0]} ({df_v.loc[df_v['id']==i,'status'].iloc[0]})",
+                key="v_rev_sel",
             )
             c1, c2, c3 = st.columns(3)
             if c1.button("ترحيل السند"):
-                conn.execute("UPDATE vouchers SET status='Posted' WHERE id=?", (int(vid),))
+                conn.execute("UPDATE vouchers SET status='Posted' WHERE id=?", (int(vid_p),))
                 conn.commit()
                 st.rerun()
             if c2.button("إلغاء السند"):
-                conn.execute("UPDATE vouchers SET status='Cancelled' WHERE id=?", (int(vid),))
+                conn.execute("UPDATE vouchers SET status='Cancelled' WHERE id=?", (int(vid_p),))
                 conn.commit()
                 st.rerun()
-            if c3.button("حذف مسودة"):
-                conn.execute("DELETE FROM vouchers WHERE id=? AND status='Draft'", (int(vid),))
+            if c3.button("حذف السند"):
+                conn.execute("DELETE FROM vouchers WHERE id=?", (int(vid_p),))
                 conn.commit()
                 st.rerun()
+
+            st.divider()
+            st.subheader("معاينة وطباعة السند")
+            vrow_p = df_v[df_v["id"] == vid_p].iloc[0]
+            voucher_html = render_printable_voucher(vrow_p, org, acc_names)
+            st.download_button(
+                "⬇️ تحميل السند كملف HTML للطباعة",
+                voucher_html.encode("utf-8"),
+                file_name=f"voucher_{vrow_p['voucher_no']}.html",
+                mime="text/html",
+            )
+            components.html(voucher_html, height=480, scrolling=True)
 
 elif nav == "treasury":
     tb1, tb2, tb3 = st.tabs(["💵 الصندوق (1101)", "🏧 البنك (1102)", "💳 الشبكة / POS (1103)"])
