@@ -1,622 +1,473 @@
-import base64
-import hashlib
-import hmac
-import html
-import json
-import secrets
-import urllib.parse
-from datetime import date, datetime, timedelta
-
+import os, json, sqlite3, hashlib, secrets, hmac, csv, io
+from datetime import datetime, date
+from contextlib import contextmanager
 import pandas as pd
 import streamlit as st
 
-st.set_page_config(
-    page_title="SADAD GUARANTEE | مكتب ضمان السداد لتحصيل وسداد الديون",
-    page_icon="🏛️",
-    layout="wide",
-    initial_sidebar_state="expanded",
-)
+APP = "نظام إدارة مكاتب التمويل والتحصيل"
+DB_PATH = os.getenv("SADAD_DB_PATH", "sadad_finance.db")
+INITIAL_ADMIN_PASSWORD = os.getenv("SADAD_INITIAL_ADMIN_PASSWORD", "")
+CURRENCY = "ر.س"
 
-APP_VERSION = "9.0-SMACC-ENTERPRISE"
-DEFAULT_CURRENCY = "ر.س"
-VAT_RATE = 0.15
+st.set_page_config(page_title=APP, page_icon="🏦", layout="wide")
+st.markdown("""<style>
+@import url('https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap');
+html, body, [class*="css"] {font-family:'Tajawal',sans-serif; direction:rtl; text-align:right}
+[data-testid="stSidebar"] {direction:rtl}
+.block-container {padding-top:1.3rem}
+div[data-testid="stMetric"] {background:#f3f7fb;padding:12px;border-radius:10px;border-right:4px solid #1d5b79}
+h1,h2,h3 {color:#12344a}
+</style>""", unsafe_allow_html=True)
 
-PLANS = {
-    "Basic": {"price_m": 299.0, "users": 3, "storage_gb": 5, "features": ["dashboard", "customers", "receipts", "payments", "register", "reports"]},
-    "Professional": {"price_m": 699.0, "users": 10, "storage_gb": 25, "features": ["dashboard", "customers", "customer_profits", "eligibility", "banks", "fins", "receipts", "payments", "register", "journals", "coa", "ledger", "reports"]},
-    "Enterprise": {"price_m": 1499.0, "users": 50, "storage_gb": 100, "features": ["ALL"]},
-    "Custom": {"price_m": 2499.0, "users": 200, "storage_gb": 500, "features": ["ALL"]},
-}
+# -------------------------- Database --------------------------
+@contextmanager
+def db():
+    con = sqlite3.connect(DB_PATH, timeout=30)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys=ON")
+    con.execute("PRAGMA journal_mode=WAL")
+    try:
+        yield con
+        con.commit()
+    except:
+        con.rollback()
+        raise
+    finally:
+        con.close()
 
-DEFAULT_BANKS = {
-    "مصرف الراجحي (Al Rajhi Bank)": {"active": True, "product": "التمويل الشخصي", "gov_dbr": 0.45, "priv_dbr": 0.3333, "min_sal": 4000.0, "apr": 4.25, "max_m": 60, "fee_pct": 1.0, "fee_cap": 5000.0, "max_amt": 2000000.0},
-    "البنك الأهلي السعودي (SNB)": {"active": True, "product": "التمويل الشخصي المرابح", "gov_dbr": 0.45, "priv_dbr": 0.3333, "min_sal": 5000.0, "apr": 4.45, "max_m": 60, "fee_pct": 1.0, "fee_cap": 5000.0, "max_amt": 2500000.0},
-    "بنك الرياض (Riyad Bank)": {"active": True, "product": "التمويل الشخصي", "gov_dbr": 0.45, "priv_dbr": 0.3333, "min_sal": 5000.0, "apr": 4.65, "max_m": 60, "fee_pct": 1.0, "fee_cap": 5000.0, "max_amt": 1500000.0},
-    "البنك السعودي الفرنسي (BSF)": {"active": True, "product": "التمويل الشخصي", "gov_dbr": 0.45, "priv_dbr": 0.3333, "min_sal": 6000.0, "apr": 4.75, "max_m": 60, "fee_pct": 1.0, "fee_cap": 5000.0, "max_amt": 1500000.0},
-    "البنك السعودي الأول (SAB)": {"active": True, "product": "التمويل الشخصي", "gov_dbr": 0.45, "priv_dbr": 0.3333, "min_sal": 5500.0, "apr": 4.60, "max_m": 60, "fee_pct": 1.0, "fee_cap": 5000.0, "max_amt": 2000000.0},
-    "مصرف الإنماء (Alinma Bank)": {"active": True, "product": "التمويل الشخصي", "gov_dbr": 0.45, "priv_dbr": 0.3333, "min_sal": 4500.0, "apr": 4.40, "max_m": 60, "fee_pct": 1.0, "fee_cap": 5000.0, "max_amt": 2000000.0},
-}
+def pw_hash(password, salt=None):
+    salt = salt or secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 250000).hex()
+    return salt + "$" + digest
 
-DEFAULT_FINS = {
-    "إمكان (Emkan)": {"active": True, "product": "التمويل الشخصي الفوري", "gov_dbr": 0.45, "priv_dbr": 0.3333, "min_sal": 4000.0, "apr": 7.90, "max_m": 60, "fee_pct": 1.0, "fee_cap": 5000.0, "max_amt": 250000.0},
-    "جيني (Jeeny)": {"active": True, "product": "تمويل شخصي مرن", "gov_dbr": 0.45, "priv_dbr": 0.3333, "min_sal": 4000.0, "apr": 8.40, "max_m": 48, "fee_pct": 1.0, "fee_cap": 5000.0, "max_amt": 150000.0},
-    "تمويل الأولى": {"active": True, "product": "التورق الشخصي", "gov_dbr": 0.45, "priv_dbr": 0.3333, "min_sal": 5000.0, "apr": 7.95, "max_m": 48, "fee_pct": 1.0, "fee_cap": 5000.0, "max_amt": 300000.0},
-}
+def pw_verify(password, stored):
+    try:
+        salt, digest = stored.split("$", 1)
+        return hmac.compare_digest(hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 250000).hex(), digest)
+    except Exception:
+        return False
 
-DEFAULT_CHART = {
-    "1101": {"name": "الصندوق الرئيسي", "type": "أصول", "bal_type": "مدين", "open": 50000.0, "bal": 50000.0},
-    "1102": {"name": "البنك الرئيسي", "type": "أصول", "bal_type": "مدين", "open": 200000.0, "bal": 200000.0},
-    "1103": {"name": "الشبكة / POS", "type": "أصول", "bal_type": "مدين", "open": 30000.0, "bal": 30000.0},
-    "1201": {"name": "ذمم العملاء", "type": "أصول", "bal_type": "مدين", "open": 120000.0, "bal": 120000.0},
-    "1202": {"name": "أرباح عملاء تحت التحصيل", "type": "أصول", "bal_type": "مدين", "open": 0.0, "bal": 0.0},
-    "2101": {"name": "التزامات وجهات تمويلية", "type": "خصوم", "bal_type": "دائن", "open": 0.0, "bal": 0.0},
-    "2201": {"name": "مستحقات أرباح الشركاء", "type": "خصوم", "bal_type": "دائن", "open": 0.0, "bal": 0.0},
-    "3100": {"name": "رأس المال التأسيسي", "type": "حقوق ملكية", "bal_type": "دائن", "open": 400000.0, "bal": 400000.0},
-    "4101": {"name": "إيرادات أتعاب وأرباح العملاء", "type": "إيرادات", "bal_type": "دائن", "open": 0.0, "bal": 0.0},
-    "5101": {"name": "مصروفات رواتب وعمولات", "type": "مصروفات", "bal_type": "مدين", "open": 0.0, "bal": 0.0},
-    "5102": {"name": "مصروفات تشغيل وإيجار", "type": "مصروفات", "bal_type": "مدين", "open": 0.0, "bal": 0.0},
-    "5201": {"name": "أرباح موزعة للشركاء", "type": "مصروفات", "bal_type": "مدين", "open": 0.0, "bal": 0.0},
-}
+def init_db():
+    with db() as c:
+        c.executescript("""
+        CREATE TABLE IF NOT EXISTS users(
+          id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, full_name TEXT NOT NULL,
+          password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin','accountant','employee','viewer')),
+          active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS customers(
+          id INTEGER PRIMARY KEY, code TEXT UNIQUE, name TEXT NOT NULL, national_id TEXT, phone TEXT,
+          salary REAL NOT NULL DEFAULT 0, sector TEXT, employer TEXT, obligations REAL NOT NULL DEFAULT 0,
+          installments REAL NOT NULL DEFAULT 0, debt REAL NOT NULL DEFAULT 0, notes TEXT,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT);
+        CREATE TABLE IF NOT EXISTS partners(
+          id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT, share_pct REAL NOT NULL DEFAULT 0,
+          active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS lenders(
+          id INTEGER PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1,
+          min_salary REAL NOT NULL DEFAULT 0, gov_dbr REAL NOT NULL DEFAULT 0.45,
+          private_dbr REAL NOT NULL DEFAULT 0.3333, max_months INTEGER NOT NULL DEFAULT 60,
+          annual_rate REAL NOT NULL DEFAULT 0, max_amount REAL NOT NULL DEFAULT 0, notes TEXT);
+        CREATE TABLE IF NOT EXISTS customer_profits(
+          id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL REFERENCES customers(id),
+          reference TEXT, amount REAL NOT NULL, collected REAL NOT NULL DEFAULT 0,
+          profit_date TEXT NOT NULL, notes TEXT, created_by TEXT, distributed INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS distributions(
+          id INTEGER PRIMARY KEY, profit_id INTEGER NOT NULL REFERENCES customer_profits(id),
+          partner_id INTEGER NOT NULL REFERENCES partners(id), pct REAL NOT NULL,
+          allocated REAL NOT NULL, paid REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          UNIQUE(profit_id,partner_id));
+        CREATE TABLE IF NOT EXISTS accounts(
+          code TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL,
+          opening_debit REAL NOT NULL DEFAULT 0, opening_credit REAL NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS vouchers(
+          id INTEGER PRIMARY KEY, voucher_no TEXT UNIQUE NOT NULL, kind TEXT NOT NULL,
+          voucher_date TEXT NOT NULL, party TEXT NOT NULL, amount REAL NOT NULL,
+          method TEXT NOT NULL, cash_account TEXT NOT NULL REFERENCES accounts(code),
+          contra_account TEXT NOT NULL REFERENCES accounts(code), description TEXT,
+          created_by TEXT, posted INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS journal_entries(
+          id INTEGER PRIMARY KEY, entry_no TEXT UNIQUE NOT NULL, entry_date TEXT NOT NULL,
+          description TEXT, reference TEXT, created_by TEXT, posted INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS journal_lines(
+          id INTEGER PRIMARY KEY, entry_id INTEGER NOT NULL REFERENCES journal_entries(id) ON DELETE CASCADE,
+          account_code TEXT NOT NULL REFERENCES accounts(code), debit REAL NOT NULL DEFAULT 0,
+          credit REAL NOT NULL DEFAULT 0, memo TEXT);
+        CREATE TABLE IF NOT EXISTS expenses(
+          id INTEGER PRIMARY KEY, expense_date TEXT NOT NULL, category TEXT NOT NULL,
+          description TEXT, amount REAL NOT NULL, payment_account TEXT NOT NULL REFERENCES accounts(code),
+          created_by TEXT, journal_entry_id INTEGER REFERENCES journal_entries(id));
+        CREATE TABLE IF NOT EXISTS audit_log(
+          id INTEGER PRIMARY KEY, username TEXT, action TEXT, item TEXT, details TEXT,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+        """)
+        if c.execute("SELECT COUNT(*) n FROM users").fetchone()["n"] == 0:
+            if not INITIAL_ADMIN_PASSWORD or len(INITIAL_ADMIN_PASSWORD) < 12:
+                raise RuntimeError("اضبط SADAD_INITIAL_ADMIN_PASSWORD بكلمة مرور لا تقل عن 12 حرفاً قبل أول تشغيل.")
+            c.execute("INSERT INTO users(username,full_name,password_hash,role) VALUES(?,?,?,?)",
+                      ("admin","مدير النظام",pw_hash(INITIAL_ADMIN_PASSWORD),"admin"))
+        defaults = [
+          ("1101","الصندوق","asset"),("1102","البنك","asset"),("1103","الشبكة / نقاط البيع","asset"),
+          ("1201","ذمم العملاء","asset"),("1202","أرباح مستحقة التحصيل","asset"),
+          ("2101","مستحقات جهات تمويلية","liability"),("2201","مستحقات الشركاء","liability"),
+          ("3100","رأس المال","equity"),("4101","إيرادات أتعاب وأرباح العملاء","revenue"),
+          ("5101","مصروفات الرواتب والعمولات","expense"),("5102","مصروفات الإيجار والتشغيل","expense"),
+          ("5103","مصروفات أخرى","expense")]
+        for row in defaults:
+            c.execute("INSERT OR IGNORE INTO accounts(code,name,category) VALUES(?,?,?)",row)
+        lenders = [
+          ("مصرف الراجحي","bank",4000,.45,.3333,60,4.25,2000000),
+          ("البنك الأهلي السعودي","bank",5000,.45,.3333,60,4.45,2500000),
+          ("بنك الرياض","bank",5000,.45,.3333,60,4.65,1500000),
+          ("مصرف الإنماء","bank",4500,.45,.3333,60,4.40,2000000),
+          ("إمكان","finance",4000,.45,.3333,60,7.90,250000),
+          ("تمويل الأولى","finance",5000,.45,.3333,48,7.95,300000)]
+        for x in lenders:
+            c.execute("""INSERT OR IGNORE INTO lenders(name,kind,min_salary,gov_dbr,private_dbr,max_months,annual_rate,max_amount)
+                         VALUES(?,?,?,?,?,?,?,?)""",x)
 
-NAV = [
-    ("dashboard", "📊 لوحة التحكم", "Dashboard"),
-    ("customers", "👥 إدارة العملاء", "Customers"),
-    ("customer_profits", "💹 أرباح العملاء وتوزيع الشركاء", "Customer Profits & Partner Dist"),
-    ("partners", "🤝 الشركاء والموظفون", "Partners & Employees"),
-    ("eligibility", "🧮 الأهلية التمويلية", "Financing Eligibility"),
-    ("banks", "🏦 البنوك", "Banks"),
-    ("fins", "🏢 شركات التمويل", "Financing Companies"),
-    ("receipts", "📥 سندات القبض", "Receipt Vouchers"),
-    ("payments", "📤 سندات الصرف", "Payment Vouchers"),
-    ("register", "🗂️ سجل السندات", "Voucher Register"),
-    ("journals", "🧾 القيود اليومية", "General Journal"),
-    ("coa", "🌳 شجرة الحسابات", "Chart of Accounts"),
-    ("ledger", "📖 الأستاذ العام وميزان المراجعة", "GL & Trial Balance"),
-    ("reports", "📑 التقارير المالية والطباعة", "Financial Reports"),
-    ("notifications", "📲 إشعارات العملاء (WhatsApp)", "Customer Notifications"),
-    ("settings", "⚙️ الإعدادات والنسخ الاحتياطي", "Settings & Backup"),
-]
+init_db()
 
+def audit(action, item="", details=""):
+    with db() as c:
+        c.execute("INSERT INTO audit_log(username,action,item,details) VALUES(?,?,?,?)",
+                  (st.session_state.get("username",""),action,item,details))
 
-# ==============================================================================
-# Security & Helper Functions
-# ==============================================================================
-def hash_pw(pw: str, salt: str | None = None) -> str:
-    salt = salt or secrets.token_hex(8)
-    dk = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), salt.encode("utf-8"), 150_000)
-    return f"{salt}${dk.hex()}"
+def qdf(sql, params=()):
+    with db() as c:
+        return pd.read_sql_query(sql,c,params=params)
 
+def money(x): return f"{float(x or 0):,.2f} {CURRENCY}"
 
-def verify_pw(pw: str, stored: str) -> bool:
-    if "$" not in stored:
-        return hmac.compare_digest(pw, stored)
-    salt, digest = stored.split("$", 1)
-    return hmac.compare_digest(hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), salt.encode("utf-8"), 150_000).hex(), digest)
+def next_code(prefix, table, col):
+    with db() as c:
+        n = c.execute(f"SELECT COUNT(*) n FROM {table}").fetchone()["n"] + 1
+    return f"{prefix}-{n:05d}"
 
+ROLES = {"admin":"الإدارة","accountant":"المحاسب","employee":"الموظف","viewer":"إدارة للاطلاع"}
+def can_write():
+    return st.session_state.get("role") in ("admin","accountant")
+def is_admin():
+    return st.session_state.get("role") == "admin"
 
-def strong_pw(pw: str) -> tuple[bool, str]:
-    if len(pw) < 8 or not (any(c.isupper() for c in pw) and any(c.islower() for c in pw) and any(c.isdigit() for c in pw)):
-        return False, "Password must be at least 8 chars with uppercase, lowercase, and digit / يجب 8 أحرف على الأقل بحرف كبير وصغير ورقم."
-    return True, "OK"
+# -------------------------- Login --------------------------
+if "username" not in st.session_state:
+    st.session_state.username = None
+if not st.session_state.username:
+    st.title("🏦 " + APP)
+    st.caption("نظام سحابي • قاعدة بيانات دائمة على الخادم • صلاحيات مستخدمين • محاسبة مزدوجة القيد")
+    with st.form("login"):
+        u=st.text_input("اسم المستخدم")
+        p=st.text_input("كلمة المرور",type="password")
+        ok=st.form_submit_button("تسجيل الدخول",use_container_width=True)
+    if ok:
+        with db() as c:
+            user=c.execute("SELECT * FROM users WHERE username=? AND active=1",(u.strip(),)).fetchone()
+        if user and pw_verify(p,user["password_hash"]):
+            st.session_state.username=user["username"]; st.session_state.role=user["role"]
+            st.session_state.full_name=user["full_name"]; st.rerun()
+        else: st.error("بيانات الدخول غير صحيحة أو الحساب موقوف")
+    st.warning("الدخول الأولي: admin / ChangeMe@123 — غيّر كلمة المرور فور أول دخول من الإعدادات.")
+    st.stop()
 
-
-def log_audit(t_obj: dict, actor: str, action: str, ref: str = "", details: str = "") -> None:
-    t_obj.setdefault("audit_trail", []).insert(0, {
-        "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "actor": actor,
-        "action": action,
-        "ref": ref,
-        "details": details,
-    })
-    t_obj["audit_trail"] = t_obj["audit_trail"][:500]
-
-
-def make_org(tid: str, name: str, plan: str = "Enterprise", status: str = "active", days: int = 365, is_demo: bool = False) -> dict:
-    return {
-        "tenant_id": tid,
-        "is_demo": is_demo,
-        "org": {
-            "name": name,
-            "cr": "1010887766",
-            "phone": "0500000000",
-            "email": "accounts@daman-sadad.sa",
-            "address": "الرياض - حي العليا",
-            "manager_name": "المدير العام",
-            "accountant_name": "المحاسب المعتمد",
-            "logo_b64": "",
-            "wa_api_url": "",
-            "wa_api_token": "",
-        },
-        "sub": {
-            "plan": plan,
-            "billing": "annual",
-            "status": status,
-            "key": f"SADAD-{secrets.token_hex(2).upper()}-{secrets.token_hex(2).upper()}",
-            "expiry": (date.today() + timedelta(days=days)).isoformat(),
-        },
-        "users": [
-            {"username": "admin", "full_name": "مدير النظام", "mobile": "0500000001", "email": "admin@daman-sadad.sa", "pw_hash": hash_pw("Admin@12345"), "role": "Admin", "active": True, "must_change": not is_demo, "epoch": 1, "perms": [k for k, _, _ in NAV], "last_login": "لم يسجل بعد"},
-            {"username": "accountant", "full_name": "المحاسب الرئيسي", "mobile": "0500000002", "email": "acc@daman-sadad.sa", "pw_hash": hash_pw("Accountant@12345"), "role": "Accountant", "active": True, "must_change": not is_demo, "epoch": 1, "perms": [k for k, _, _ in NAV if k != "settings"], "last_login": "لم يسجل بعد"},
-        ],
-        "partners": [
-            {"partner_id": "P-01", "name": "الشريك أ (أحمد)", "mobile": "0501111111", "email": "a@daman-sadad.sa", "share_pct": 50.0, "effective_date": "2026-01-01", "capital": 200000.0, "active": True, "token": f"TK-{secrets.token_hex(3).upper()}"},
-            {"partner_id": "P-02", "name": "الشريك ب (خالد)", "mobile": "0502222222", "email": "b@daman-sadad.sa", "share_pct": 30.0, "effective_date": "2026-01-01", "capital": 120000.0, "active": True, "token": f"TK-{secrets.token_hex(3).upper()}"},
-            {"partner_id": "P-03", "name": "الشريك ج (سعد)", "mobile": "0503333333", "email": "c@daman-sadad.sa", "share_pct": 20.0, "effective_date": "2026-01-01", "capital": 80000.0, "active": True, "token": f"TK-{secrets.token_hex(3).upper()}"},
-        ],
-        "customers": [
-            {"code": "CL-001", "name": "سالم فهد الدوسري", "phone": "0554443322", "sector": "حكومي", "salary": 16500.0, "installments": 2100.0, "obligations": 500.0, "simah": "منتظم", "debt": 120000.0, "paid": 35000.0, "remaining": 85000.0, "due_date": (date.today() + timedelta(days=10)).isoformat()},
-            {"code": "CL-002", "name": "نورة سعد القحطاني", "phone": "0559988776", "sector": "خاص", "salary": 9500.0, "installments": 3400.0, "obligations": 900.0, "simah": "متعثر", "debt": 75000.0, "paid": 15000.0, "remaining": 60000.0, "due_date": (date.today() - timedelta(days=5)).isoformat()},
-        ],
-        "customer_profits": [
-            {
-                "profit_id": "CP-0001",
-                "customer_code": "CL-001",
-                "customer_name": "سالم فهد الدوسري",
-                "ref": "FIN-2026-101",
-                "profit_amount": 5000.0,
-                "realization_date": date.today().isoformat(),
-                "collected_profit": 5000.0,
-                "outstanding_profit": 0.0,
-                "status": "Collected",
-                "notes": "تسوية تمويل شخصي مكتملة",
-                "accountant": "accountant",
-                "distributed": True,
-                "journal_posted": True,
-            }
-        ],
-        "profit_distributions": [
-            {"dist_id": "PD-0001", "profit_id": "CP-0001", "customer_code": "CL-001", "customer_name": "سالم فهد الدوسري", "ref": "FIN-2026-101", "total_profit": 5000.0, "partner_id": "P-01", "partner_name": "الشريك أ (أحمد)", "partner_pct": 50.0, "allocated_amount": 2500.0, "paid_amount": 1000.0, "remaining_amount": 1500.0, "dist_date": date.today().isoformat(), "payment_date": date.today().isoformat(), "status": "Approved", "journal_ref": "JV-PD-0001"},
-            {"dist_id": "PD-0002", "profit_id": "CP-0001", "customer_code": "CL-001", "customer_name": "سالم فهد الدوسري", "ref": "FIN-2026-101", "total_profit": 5000.0, "partner_id": "P-02", "partner_name": "الشريك ب (خالد)", "partner_pct": 30.0, "allocated_amount": 1500.0, "paid_amount": 0.0, "remaining_amount": 1500.0, "dist_date": date.today().isoformat(), "payment_date": "", "status": "Approved", "journal_ref": "JV-PD-0001"},
-            {"dist_id": "PD-0003", "profit_id": "CP-0001", "customer_code": "CL-001", "customer_name": "سالم فهد الدوسري", "ref": "FIN-2026-101", "total_profit": 5000.0, "partner_id": "P-03", "partner_name": "الشريك ج (سعد)", "partner_pct": 20.0, "allocated_amount": 1000.0, "paid_amount": 0.0, "remaining_amount": 1000.0, "dist_date": date.today().isoformat(), "payment_date": "", "status": "Approved", "journal_ref": "JV-PD-0001"},
-        ],
-        "banks": {k: dict(v) for k, v in DEFAULT_BANKS.items()},
-        "fins": {k: dict(v) for k, v in DEFAULT_FINS.items()},
-        "chart": {k: dict(v) for k, v in DEFAULT_CHART.items()},
-        "vouchers": [
-            {"no": "RV-0001", "kind": "receipt", "date": date.today().isoformat(), "party": "سالم فهد الدوسري", "amount": 5000.0, "method": "تحويل بنكي", "acc": "1102", "acc_name": "البنك الرئيسي", "offset": "4101", "desc": "تحصيل ربح عميل CP-0001", "status": "Posted", "by": "accountant", "rev_of": ""},
-        ],
-        "journal_entries": [
-            {"jv_no": "JV-PD-0001", "date": date.today().isoformat(), "debit": "5201", "credit": "2201", "amount": 5000.0, "desc": "استحقاق توزيع أرباح CP-0001 للشركاء", "status": "Posted", "by": "admin", "ref": "CP-0001"},
-        ],
-        "notifications": [],
-        "audit_trail": [],
-    }
-
-
-def rebuild_ledger(t: dict) -> None:
-    chart = t["chart"]
-    for a in chart.values():
-        a["bal"] = float(a["open"])
-    # Post Vouchers
-    for v in t["vouchers"]:
-        if v.get("status") != "Posted":
-            continue
-        amt = float(v["amount"])
-        dr, cr = (v["acc"], v["offset"]) if v["kind"] == "receipt" else (v["offset"], v["acc"])
-        if dr in chart:
-            chart[dr]["bal"] += amt if chart[dr]["bal_type"] == "مدين" else -amt
-        if cr in chart:
-            chart[cr]["bal"] += amt if chart[cr]["bal_type"] == "دائن" else -amt
-    # Post Journal Entries
-    for j in t["journal_entries"]:
-        if j.get("status") != "Posted":
-            continue
-        amt = float(j["amount"])
-        dr, cr = j["debit"], j["credit"]
-        if dr in chart:
-            chart[dr]["bal"] += amt if chart[dr]["bal_type"] == "مدين" else -amt
-        if cr in chart:
-            chart[cr]["bal"] += amt if chart[cr]["bal_type"] == "دائن" else -amt
-
-
-def printable_report_html(title: str, doc_no: str, org: dict, df: pd.DataFrame) -> str:
-    tbl = df.to_html(index=False, border=1) if not df.empty else "<p>لا توجد بيانات.</p>"
-    return f"""
-    <div style="background:#FFFFFF;color:#0F172A;border:2px solid #0F2942;border-radius:6px;padding:20px;margin-top:8px;">
-        <div style="display:flex;justify-content:space-between;border-bottom:2px solid #0F2942;padding-bottom:10px;margin-bottom:12px;">
-            <div>
-                <h3 style="margin:0;color:#0F2942;">{html.escape(org['name'])}</h3>
-                <small>س.ت: {html.escape(org['cr'])} | هاتف: {html.escape(org['phone'])} | {html.escape(org['address'])}</small>
-            </div>
-            <div style="text-align:left;">
-                <strong>{html.escape(title)}</strong><br/>
-                <small>رقم المستند: {html.escape(doc_no)} | التاريخ: {date.today().isoformat()}</small>
-            </div>
-        </div>
-        <div style="overflow-x:auto;font-size:13px;">{tbl}</div>
-        <div style="display:flex;justify-content:space-between;margin-top:36px;font-size:13px;">
-            <div>المحاسب ({html.escape(org.get('accountant_name',''))}) — التوقيع: ___________________</div>
-            <div>المدير ({html.escape(org.get('manager_name',''))}) — التوقيع والاعتماد: ___________________</div>
-        </div>
-    </div>
-    """
-
-
-def init_platform() -> dict:
-    if "sadad_v9" not in st.session_state:
-        main_org = make_org("SADAD-001", "مكتب ضمان السداد لتحصيل وسداد الديون", plan="Enterprise", status="active", days=365)
-        demo_org = make_org("DEMO-01", "نسخة تجريبية (بيانات وهمية)", plan="Enterprise", status="trial", days=1, is_demo=True)
-        rebuild_ledger(main_org)
-        rebuild_ledger(demo_org)
-        st.session_state.sadad_v9 = {
-            "owner": {"username": "owner", "pw_hash": hash_pw("Owner@12345")},
-            "tenants": {"SADAD-001": main_org, "DEMO-01": demo_org},
-            "invoices": [
-                {"inv": "INV-2026-0001", "tenant_id": "SADAD-001", "plan": "Enterprise", "billing": "annual", "method": "Mada", "subtotal": 14740.2, "vat": 2211.03, "total": 16951.23, "date": date.today().isoformat(), "status": "Paid"}
-            ],
-        }
-    return st.session_state.sadad_v9
-
-
-def apply_css(theme: str, lang: str) -> None:
-    direction = "rtl" if lang == "ar" else "ltr"
-    align = "right" if lang == "ar" else "left"
-    bg = "#0F172A" if theme == "dark" else "#F4F6F9"
-    card = "#1E293B" if theme == "dark" else "#FFFFFF"
-    fg = "#F8FAFC" if theme == "dark" else "#0F2942"
-    st.markdown(
-        f"""
-        <style>
-            @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;600;700&display=swap');
-            html, body, [class*="css"] {{ font-family: 'IBM Plex Sans Arabic', 'Inter', Arial, sans-serif; direction: {direction}; text-align: {align}; font-variant-numeric: tabular-nums; }}
-            .stApp {{ background: {bg}; color: {fg}; }}
-            .erp-top {{ background: #0F2942; color: #FFFFFF; padding: 14px 22px; border-radius: 6px; border-bottom: 3px solid #B68D2C; margin-bottom: 14px; }}
-            .erp-card {{ background: {card}; border: 1px solid #CBD5E1; border-top: 3px solid #1B4965; border-radius: 6px; padding: 14px 18px; margin-bottom: 12px; }}
-            @media print {{ [data-testid="stSidebar"], .stButton, .stDownloadButton, header, footer {{ display: none !important; }} .stApp {{ background: #FFFFFF !important; }} }}
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
-plat = init_platform()
-tenants = plat["tenants"]
-st.session_state.setdefault("lang", "ar")
-st.session_state.setdefault("theme", "light")
-st.session_state.setdefault("session", None)
-st.session_state.setdefault("nav", "dashboard")
-
-lang = st.session_state.lang
-apply_css(st.session_state.theme, lang)
-base_org = tenants["SADAD-001"]["org"]
-
-# ==============================================================================
-# LOGIN SCREEN & SAAS SALES (EDITION B)
-# ==============================================================================
-if st.session_state.session is None:
-    h1, h2 = st.columns([6, 2])
-    h1.markdown(f'<div class="erp-top"><h3 style="margin:0;">🏛️ {html.escape(base_org["name"])}</h3><small>{APP_VERSION}</small></div>', unsafe_allow_html=True)
-    if h2.button("AR / EN", use_container_width=True):
-        st.session_state.lang = "en" if lang == "ar" else "ar"
+# -------------------------- Navigation --------------------------
+with st.sidebar:
+    st.markdown("## 🏦 مكتب التمويل")
+    st.write(f"المستخدم: **{st.session_state.full_name}**")
+    st.caption(ROLES[st.session_state.role])
+    pages=["لوحة التحكم","العملاء","الأهلية التمويلية","البنوك وشركات التمويل","أرباح العملاء والشركاء",
+           "سندات القبض والصرف","المصروفات","الصندوق والبنك والشبكة","دفتر الأستاذ وميزان المراجعة",
+           "التقارير المالية","الموظفون والمستخدمون","الإعدادات والنسخ الاحتياطي","مساعد الذكاء الاصطناعي"]
+    if st.session_state.role=="employee":
+        pages=["لوحة التحكم","العملاء","الأهلية التمويلية"]
+    if st.session_state.role=="viewer":
+        pages=["لوحة التحكم","التقارير المالية","دفتر الأستاذ وميزان المراجعة"]
+    page=st.radio("القائمة الرئيسية",pages)
+    if st.button("تسجيل الخروج"):
+        for k in ["username","role","full_name"]: st.session_state.pop(k,None)
         st.rerun()
 
-    st.info("بيانات الدخول الأولية: مالك المنصة `owner` / `Owner@12345` | مدير المكتب `admin` / `Admin@12345` | المحاسب `accountant` / `Accountant@12345`")
-    t_log, t_saas = st.tabs(["🔐 تسجيل الدخول / Login", "🛒 الاشتراك التجاري / Commercial SaaS"])
+st.title(page)
 
-    with t_log:
-        c1, c2 = st.columns([3, 2])
-        with c1:
-            with st.form("login_form"):
-                scope = st.selectbox("النسخة / Edition", ["Edition A/Tenant (منشأة)", "Edition B Super Admin (مالك المنصة)"])
-                tid = st.selectbox("المنشأة / Tenant ID", [k for k in tenants if k != "DEMO-01"])
-                u = st.text_input("اسم المستخدم / Username", value="admin")
-                show_p = st.checkbox("إظهار كلمة المرور")
-                pw = st.text_input("كلمة المرور / Password", value="Admin@12345", type="default" if show_p else "password")
-                if st.form_submit_button("دخول / Login", use_container_width=True):
-                    if scope.startswith("Edition B"):
-                        if u.strip() == plat["owner"]["username"] and verify_pw(pw, plat["owner"]["pw_hash"]):
-                            st.session_state.session = {"scope": "owner", "tenant_id": None, "username": "owner", "role": "SuperAdmin", "perms": ["ALL"]}
-                            st.rerun()
-                        else:
-                            st.error("بيانات مالك المنصة غير صحيحة.")
+# -------------------------- Dashboard --------------------------
+if page=="لوحة التحكم":
+    customers=qdf("SELECT * FROM customers")
+    with db() as c:
+        rev=c.execute("SELECT COALESCE(SUM(amount),0) n FROM customer_profits").fetchone()["n"]
+        collected=c.execute("SELECT COALESCE(SUM(collected),0) n FROM customer_profits").fetchone()["n"]
+        cash=c.execute("""SELECT COALESCE(SUM(CASE WHEN v.kind='receipt' THEN v.amount ELSE -v.amount END),0) n
+                          FROM vouchers v WHERE v.cash_account='1101'""").fetchone()["n"]
+        bank=c.execute("""SELECT COALESCE(SUM(CASE WHEN v.kind='receipt' THEN v.amount ELSE -v.amount END),0) n
+                          FROM vouchers v WHERE v.cash_account='1102'""").fetchone()["n"]
+    a,b,d,e=st.columns(4)
+    a.metric("عدد العملاء",len(customers)); b.metric("إجمالي الأرباح المسجلة",money(rev))
+    d.metric("الأرباح المحصلة",money(collected)); e.metric("رصيد الصندوق والبنك",money(cash+bank))
+    st.subheader("آخر العملاء")
+    st.dataframe(qdf("SELECT code AS 'رقم العميل',name AS 'الاسم',phone AS 'الجوال',salary AS 'الراتب',debt AS 'الدين' FROM customers ORDER BY id DESC LIMIT 10"),use_container_width=True,hide_index=True)
+
+# -------------------------- Customers --------------------------
+elif page=="العملاء":
+    if can_write():
+        with st.expander("➕ إضافة عميل",expanded=True):
+            with st.form("customer_add"):
+                a,b,d=st.columns(3)
+                name=a.text_input("اسم العميل *"); nid=b.text_input("رقم الهوية/الإقامة"); phone=d.text_input("رقم الجوال")
+                a,b,d=st.columns(3)
+                salary=a.number_input("الراتب الشهري",min_value=0.0); sector=b.selectbox("جهة العمل",["حكومي","خاص","متقاعد","عسكري","أخرى"])
+                employer=d.text_input("اسم جهة العمل")
+                a,b,d=st.columns(3)
+                obligations=a.number_input("الالتزامات الشهرية",min_value=0.0); installments=b.number_input("الأقساط الحالية",min_value=0.0)
+                debt=d.number_input("إجمالي الدين/المبلغ المطلوب",min_value=0.0)
+                notes=st.text_area("ملاحظات")
+                if st.form_submit_button("حفظ العميل") and name.strip():
+                    with db() as c:
+                        code=next_code("CUS","customers","id")
+                        c.execute("""INSERT INTO customers(code,name,national_id,phone,salary,sector,employer,obligations,installments,debt,notes)
+                                     VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                                  (code,name.strip(),nid,phone,salary,sector,employer,obligations,installments,debt,notes))
+                    audit("إضافة عميل",code,name); st.success("تم حفظ العميل"); st.rerun()
+    df=qdf("SELECT id,code AS 'الرقم',name AS 'اسم العميل',national_id AS 'الهوية',phone AS 'الجوال',salary AS 'الراتب',sector AS 'القطاع',employer AS 'جهة العمل',obligations AS 'الالتزامات',installments AS 'الأقساط',debt AS 'الدين',notes AS 'ملاحظات' FROM customers ORDER BY id DESC")
+    st.dataframe(df.drop(columns=["id"]) if not df.empty else df,use_container_width=True,hide_index=True)
+    if can_write() and not df.empty:
+        ids=df["id"].tolist()
+        selected=st.selectbox("اختر العميل للتعديل أو الحذف",ids,format_func=lambda x: f"{df.loc[df.id==x,'اسم العميل'].iloc[0]} — {df.loc[df.id==x,'الرقم'].iloc[0]}")
+        with db() as c: rec=c.execute("SELECT * FROM customers WHERE id=?",(selected,)).fetchone()
+        with st.form("customer_edit"):
+            a,b,d=st.columns(3)
+            nm=a.text_input("الاسم",rec["name"]); nid=b.text_input("الهوية",rec["national_id"] or ""); ph=d.text_input("الجوال",rec["phone"] or "")
+            a,b,d=st.columns(3)
+            sal=a.number_input("الراتب",min_value=0.0,value=float(rec["salary"])); sec=b.selectbox("القطاع",["حكومي","خاص","متقاعد","عسكري","أخرى"],index=["حكومي","خاص","متقاعد","عسكري","أخرى"].index(rec["sector"] or "أخرى")); emp=d.text_input("جهة العمل",rec["employer"] or "")
+            a,b,d=st.columns(3)
+            obl=a.number_input("الالتزامات",min_value=0.0,value=float(rec["obligations"])); ins=b.number_input("الأقساط",min_value=0.0,value=float(rec["installments"])); deb=d.number_input("الدين",min_value=0.0,value=float(rec["debt"]))
+            note=st.text_area("ملاحظات",rec["notes"] or "")
+            save=st.form_submit_button("حفظ التعديلات")
+        x,y=st.columns(2)
+        if save:
+            with db() as c:
+                c.execute("""UPDATE customers SET name=?,national_id=?,phone=?,salary=?,sector=?,employer=?,obligations=?,installments=?,debt=?,notes=?,updated_at=CURRENT_TIMESTAMP WHERE id=?""",
+                          (nm,nid,ph,sal,sec,emp,obl,ins,deb,note,selected))
+            audit("تعديل عميل",str(selected),nm); st.success("تم التعديل"); st.rerun()
+        if y.button("🗑️ حذف العميل",type="secondary"):
+            with db() as c:
+                used=c.execute("SELECT COUNT(*) n FROM customer_profits WHERE customer_id=?",(selected,)).fetchone()["n"]
+                if used: st.error("لا يمكن حذف عميل مرتبط بأرباح؛ يمكن تعديل بياناته بدلاً من ذلك.")
+                else: c.execute("DELETE FROM customers WHERE id=?",(selected,)); audit("حذف عميل",str(selected)); st.rerun()
+
+# -------------------------- Eligibility --------------------------
+elif page=="الأهلية التمويلية":
+    st.info("هذه حاسبة تقديرية قابلة للتعديل وليست موافقة ائتمانية. يجب تحديث نسب الاستقطاع والحدود من الجهة الممولة والتحقق من اللوائح السارية.")
+    a,b,d=st.columns(3)
+    salary=a.number_input("الراتب الشهري",min_value=0.0,value=8000.0)
+    sector=b.selectbox("القطاع",["حكومي","خاص"])
+    existing=d.number_input("إجمالي الالتزامات والأقساط",min_value=0.0)
+    with db() as c: lenders=c.execute("SELECT * FROM lenders WHERE active=1 ORDER BY kind,name").fetchall()
+    rows=[]
+    for l in lenders:
+        ratio=l["gov_dbr"] if sector=="حكومي" else l["private_dbr"]
+        cap=max(0,salary*ratio-existing)
+        rows.append({"الجهة":l["name"],"النوع":"بنك" if l["kind"]=="bank" else "شركة تمويل",
+                     "الحد التقديري للقسط":round(cap,2),"الحد الأدنى للراتب":l["min_salary"],
+                     "النتيجة":"مبدئي" if salary>=l["min_salary"] and cap>0 else "غير مستوفٍ مبدئياً",
+                     "مدة المنتج (شهر)":l["max_months"],"معدل سنوي مدخل %":l["annual_rate"]})
+    st.dataframe(pd.DataFrame(rows),use_container_width=True,hide_index=True)
+    st.caption("لا تمثل نسب الاستقطاع أو معدلات الربح المعروضة عروضاً حالية أو قواعد رسمية ملزمة. أدخل بيانات كل منتج بعد التحقق منها.")
+
+# -------------------------- Lenders --------------------------
+elif page=="البنوك وشركات التمويل":
+    if is_admin():
+        with st.form("lender_add"):
+            a,b,d=st.columns(3)
+            name=a.text_input("اسم البنك/الشركة"); kind=b.selectbox("النوع",["bank","finance"],format_func=lambda x:"بنك" if x=="bank" else "شركة تمويل")
+            minimum=d.number_input("الحد الأدنى للراتب",min_value=0.0)
+            a,b,d=st.columns(3)
+            gov=a.number_input("نسبة الاستقطاع حكومي",0.0,1.0,.45,step=.01); priv=b.number_input("نسبة الاستقطاع خاص",0.0,1.0,.3333,step=.01)
+            months=d.number_input("المدة بالأشهر",1,120,60)
+            a,b=st.columns(2); rate=a.number_input("معدل سنوي تقديري %",0.0,100.0,0.0); maxamt=b.number_input("الحد الأعلى للمبلغ",0.0)
+            if st.form_submit_button("إضافة جهة") and name.strip():
+                with db() as c:
+                    c.execute("INSERT INTO lenders(name,kind,min_salary,gov_dbr,private_dbr,max_months,annual_rate,max_amount) VALUES(?,?,?,?,?,?,?,?)",
+                              (name,kind,minimum,gov,priv,months,rate,maxamt))
+                audit("إضافة جهة تمويل",name); st.rerun()
+    st.dataframe(qdf("SELECT name AS 'الجهة',CASE kind WHEN 'bank' THEN 'بنك' ELSE 'شركة تمويل' END AS 'النوع',min_salary AS 'أدنى راتب',gov_dbr AS 'استقطاع حكومي',private_dbr AS 'استقطاع خاص',max_months AS 'المدة',annual_rate AS 'المعدل السنوي',max_amount AS 'الحد الأعلى',active AS 'نشط' FROM lenders"),use_container_width=True,hide_index=True)
+
+# -------------------------- Customer profits & partners --------------------------
+elif page=="أرباح العملاء والشركاء":
+    t1,t2,t3=st.tabs(["تسجيل ربح عميل","الشركاء وتوزيع الأرباح","التقارير"])
+    with t1:
+        cust=qdf("SELECT id,name FROM customers ORDER BY name")
+        if cust.empty: st.warning("أضف عميلاً أولاً.")
+        elif can_write():
+            with st.form("profit_add"):
+                cid=st.selectbox("العميل",cust.id.tolist(),format_func=lambda x:cust.loc[cust.id==x,"name"].iloc[0])
+                ref=st.text_input("مرجع العملية"); amt=st.number_input("الربح المتفق عليه",min_value=0.0); coll=st.number_input("المبلغ المحصل",min_value=0.0)
+                pdate=st.date_input("التاريخ",date.today()); notes=st.text_input("ملاحظات")
+                if st.form_submit_button("حفظ الربح") and amt>0 and coll<=amt:
+                    with db() as c:
+                        c.execute("INSERT INTO customer_profits(customer_id,reference,amount,collected,profit_date,notes,created_by) VALUES(?,?,?,?,?,?,?)",
+                                  (cid,ref,amt,coll,pdate.isoformat(),notes,st.session_state.username))
+                    audit("تسجيل ربح عميل",str(cid),str(amt)); st.success("تم الحفظ"); st.rerun()
+    with t2:
+        if is_admin():
+            with st.form("partner_add"):
+                a,b,d=st.columns(3); pn=a.text_input("اسم الشريك"); pm=b.text_input("الجوال"); pct=d.number_input("نسبة الربح %",0.0,100.0,0.0)
+                if st.form_submit_button("إضافة شريك") and pn.strip():
+                    with db() as c: c.execute("INSERT INTO partners(name,phone,share_pct) VALUES(?,?,?)",(pn,pm,pct))
+                    audit("إضافة شريك",pn); st.rerun()
+        st.dataframe(qdf("SELECT name AS 'الشريك',phone AS 'الجوال',share_pct AS 'النسبة %',active AS 'نشط' FROM partners"),use_container_width=True,hide_index=True)
+        pending=qdf("""SELECT cp.id,cu.name,cp.amount,cp.collected,cp.distributed FROM customer_profits cp JOIN customers cu ON cu.id=cp.customer_id WHERE cp.distributed=0""")
+        if can_write() and not pending.empty:
+            pid=st.selectbox("ربح العميل للتوزيع",pending.id.tolist(),format_func=lambda x:f"{pending.loc[pending.id==x,'name'].iloc[0]} — {money(pending.loc[pending.id==x,'amount'].iloc[0])}")
+            ps=qdf("SELECT id,name,share_pct FROM partners WHERE active=1")
+            if not ps.empty:
+                total=float(ps.share_pct.sum()); st.write(f"إجمالي نسب الشركاء: **{total:.2f}%**")
+                if st.button("اعتماد التوزيع"):
+                    if abs(total-100)>0.01: st.error("يجب أن يكون مجموع نسب الشركاء 100% قبل الاعتماد.")
                     else:
-                        t_obj = tenants[tid]
-                        rec = next((x for x in t_obj["users"] if x["username"] == u.strip()), None)
-                        if rec and rec["active"] and verify_pw(pw, rec["pw_hash"]):
-                            rec["last_login"] = datetime.now().strftime("%Y-%m-%d %H:%M")
-                            st.session_state.session = {"scope": "tenant", "tenant_id": tid, "username": rec["username"], "role": rec["role"], "perms": rec["perms"]}
-                            st.rerun()
-                        else:
-                            st.error("بيانات الدخول غير صحيحة أو الحساب معطل.")
-        with c2:
-            st.markdown('<div class="erp-card"><h4>▶️ TRY DEMO VERSION</h4><p>تجربة كاملة ببيانات وهمية معزولة لا تمس قاعدة الإنتاج.</p></div>', unsafe_allow_html=True)
-            if st.button("TRY DEMO VERSION", type="primary", use_container_width=True):
-                tenants["DEMO-01"] = make_org("DEMO-01", "نسخة تجريبية (بيانات وهمية)", is_demo=True)
-                rebuild_ledger(tenants["DEMO-01"])
-                st.session_state.session = {"scope": "tenant", "tenant_id": "DEMO-01", "username": "admin", "role": "Admin", "perms": [k for k, _, _ in NAV]}
-                st.rerun()
+                        with db() as c:
+                            profit=c.execute("SELECT * FROM customer_profits WHERE id=?",(pid,)).fetchone()
+                            for _,p in ps.iterrows():
+                                alloc=round(profit["amount"]*float(p.share_pct)/100,2)
+                                c.execute("INSERT INTO distributions(profit_id,partner_id,pct,allocated) VALUES(?,?,?,?)",(pid,int(p.id),float(p.share_pct),alloc))
+                            c.execute("UPDATE customer_profits SET distributed=1 WHERE id=?",(pid,))
+                        audit("توزيع أرباح",str(pid)); st.success("تم توزيع الأرباح"); st.rerun()
+    with t3:
+        st.dataframe(qdf("""SELECT cp.id AS 'رقم',cu.name AS 'العميل',cp.reference AS 'المرجع',cp.amount AS 'الربح',cp.collected AS 'المحصل',cp.amount-cp.collected AS 'المتبقي',cp.profit_date AS 'التاريخ' FROM customer_profits cp JOIN customers cu ON cu.id=cp.customer_id ORDER BY cp.id DESC"""),use_container_width=True,hide_index=True)
+        st.subheader("تفصيل مستحقات الشركاء")
+        st.dataframe(qdf("""SELECT p.name AS 'الشريك',cu.name AS 'العميل',d.pct AS 'النسبة',d.allocated AS 'المستحق',d.paid AS 'المدفوع',d.allocated-d.paid AS 'المتبقي' FROM distributions d JOIN partners p ON p.id=d.partner_id JOIN customer_profits cp ON cp.id=d.profit_id JOIN customers cu ON cu.id=cp.customer_id"""),use_container_width=True,hide_index=True)
 
-    with t_saas:
-        st.dataframe(pd.DataFrame([{"الباقة": k, "السعر الشهري": v["price_m"], "المستخدمون": v["users"], "التخزين GB": v["storage_gb"]} for k, v in PLANS.items()]), use_container_width=True)
-        with st.form("saas_signup"):
-            n_org = st.text_input("اسم المنشأة الجديدة")
-            pl = st.selectbox("الباقة", list(PLANS.keys()), index=1)
-            mode = st.radio("النوع", ["اشتراك مدفوع (15% VAT)", "تجربة مجانية 14 يوماً"], horizontal=True)
-            if st.form_submit_button("إنشاء الحساب") and n_org.strip():
-                tid = f"SADAD-{len(tenants)+100}"
-                is_t = mode.startswith("تجربة")
-                tenants[tid] = make_org(tid, n_org.strip(), plan=pl, status="trial" if is_t else "active", days=14 if is_t else 365)
-                rebuild_ledger(tenants[tid])
-                if not is_t:
-                    sub_a = PLANS[pl]["price_m"]
-                    vat = round(sub_a * VAT_RATE, 2)
-                    plat["invoices"].append({"inv": f"INV-{date.today().year}-{len(plat['invoices'])+1:04d}", "tenant_id": tid, "plan": pl, "billing": "monthly", "method": "Mada", "subtotal": sub_a, "vat": vat, "total": round(sub_a + vat, 2), "date": date.today().isoformat(), "status": "Paid"})
-                st.success(f"تم تسجيل المنشأة بمعرف: {tid}")
-    st.stop()
+# -------------------------- Vouchers --------------------------
+elif page=="سندات القبض والصرف":
+    if can_write():
+        with st.form("voucher"):
+            kind=st.radio("نوع السند",["receipt","payment"],horizontal=True,format_func=lambda x:"قبض" if x=="receipt" else "صرف")
+            a,b,d=st.columns(3); party=a.text_input("اسم الطرف"); amount=b.number_input("المبلغ",min_value=0.0); method=d.selectbox("وسيلة الدفع",["نقداً","تحويل بنكي","شبكة","شيك"])
+            accounts=qdf("SELECT code,name FROM accounts WHERE code IN ('1101','1102','1103')")
+            cash=a.selectbox("حساب النقدية",accounts.code.tolist(),format_func=lambda x:accounts.loc[accounts.code==x,"name"].iloc[0])
+            contra_df=qdf("SELECT code,name FROM accounts WHERE code NOT IN ('1101','1102','1103')")
+            contra=b.selectbox("الحساب المقابل",contra_df.code.tolist(),format_func=lambda x:f"{x} - {contra_df.loc[contra_df.code==x,'name'].iloc[0]}")
+            vdate=d.date_input("تاريخ السند",date.today()); desc=st.text_input("البيان")
+            if st.form_submit_button("حفظ وترحيل السند") and party.strip() and amount>0:
+                no=next_code("RV" if kind=="receipt" else "PV","vouchers","id")
+                with db() as c:
+                    c.execute("""INSERT INTO vouchers(voucher_no,kind,voucher_date,party,amount,method,cash_account,contra_account,description,created_by)
+                                 VALUES(?,?,?,?,?,?,?,?,?,?)""",(no,kind,vdate.isoformat(),party,amount,method,cash,contra,desc,st.session_state.username))
+                    entry=f"JV-{no}"
+                    c.execute("INSERT INTO journal_entries(entry_no,entry_date,description,reference,created_by) VALUES(?,?,?,?,?)",(entry,vdate.isoformat(),desc,no,st.session_state.username))
+                    eid=c.execute("SELECT id FROM journal_entries WHERE entry_no=?",(entry,)).fetchone()["id"]
+                    debit,credit=(cash,contra) if kind=="receipt" else (contra,cash)
+                    c.execute("INSERT INTO journal_lines(entry_id,account_code,debit,credit,memo) VALUES(?,?,?,?,?)",(eid,debit,amount,0,desc))
+                    c.execute("INSERT INTO journal_lines(entry_id,account_code,debit,credit,memo) VALUES(?,?,?,?,?)",(eid,credit,0,amount,desc))
+                audit("ترحيل سند",no,party); st.success(f"تم ترحيل {no}"); st.rerun()
+    st.dataframe(qdf("SELECT voucher_no AS 'رقم السند',voucher_date AS 'التاريخ',kind AS 'النوع',party AS 'الطرف',amount AS 'المبلغ',method AS 'الوسيلة',description AS 'البيان' FROM vouchers ORDER BY id DESC"),use_container_width=True,hide_index=True)
 
-# ==============================================================================
-# SUPER ADMIN DASHBOARD (EDITION B)
-# ==============================================================================
-sess = st.session_state.session
-with st.sidebar:
-    st.caption(f"المستخدم: **{sess['username']}** ({sess['role']})")
-    if st.button("🚪 تسجيل الخروج", use_container_width=True):
-        st.session_state.session = None
-        st.rerun()
+# -------------------------- Expenses --------------------------
+elif page=="المصروفات":
+    if can_write():
+        with st.form("expense"):
+            a,b,d=st.columns(3); cat=a.selectbox("التصنيف",["إيجار","رواتب","عمولات","اتصالات","رسوم حكومية","ضيافة","أخرى"]); amt=b.number_input("المبلغ",min_value=0.0); dt=d.date_input("التاريخ",date.today())
+            desc=st.text_input("البيان"); acc=st.selectbox("طريقة الدفع",["1101","1102","1103"],format_func=lambda x:{"1101":"الصندوق","1102":"البنك","1103":"الشبكة"}[x])
+            if st.form_submit_button("حفظ المصروف وترحيله") and amt>0:
+                expense_account={"إيجار":"5102","رواتب":"5101","عمولات":"5101"}.get(cat,"5103")
+                with db() as c:
+                    no=f"JV-EXP-{datetime.now().strftime('%Y%m%d%H%M%S%f')}"
+                    c.execute("INSERT INTO journal_entries(entry_no,entry_date,description,created_by) VALUES(?,?,?,?)",(no,dt.isoformat(),f"{cat}: {desc}",st.session_state.username))
+                    eid=c.execute("SELECT id FROM journal_entries WHERE entry_no=?",(no,)).fetchone()["id"]
+                    c.execute("INSERT INTO journal_lines(entry_id,account_code,debit,credit) VALUES(?,?,?,0)",(eid,expense_account,amt))
+                    c.execute("INSERT INTO journal_lines(entry_id,account_code,debit,credit) VALUES(?,?,0,?)",(eid,acc,amt))
+                    c.execute("INSERT INTO expenses(expense_date,category,description,amount,payment_account,created_by,journal_entry_id) VALUES(?,?,?,?,?,?,?)",(dt.isoformat(),cat,desc,amt,acc,st.session_state.username,eid))
+                audit("مصروف مرحل",cat,str(amt)); st.success("تم الحفظ والترحيل"); st.rerun()
+    st.dataframe(qdf("SELECT expense_date AS 'التاريخ',category AS 'التصنيف',description AS 'البيان',amount AS 'المبلغ',payment_account AS 'حساب الدفع' FROM expenses ORDER BY id DESC"),use_container_width=True,hide_index=True)
 
-if sess["scope"] == "owner":
-    st.header("لوحة مالك المنصة — Edition B Commercial SaaS")
-    real_t = [t for t in tenants.values() if not t["is_demo"]]
-    mrr = sum(PLANS[t["sub"]["plan"]]["price_m"] for t in real_t if t["sub"]["status"] == "active")
-    c1, c2, c3 = st.columns(3)
-    c1.metric("المنشآت المسجلة", len(real_t))
-    c2.metric("الاشتراكات النشطة", sum(1 for t in real_t if t["sub"]["status"] == "active"))
-    c3.metric("MRR / ARR", f"{mrr:,.0f} / {mrr*12:,.0f} {DEFAULT_CURRENCY}")
-    st.dataframe(pd.DataFrame([{"Tenant": k, "المنشأة": v["org"]["name"], "الباقة": v["sub"]["plan"], "الحالة": v["sub"]["status"], "الانتهاء": v["sub"]["expiry"], "المفتاح": v["sub"]["key"]} for k, v in tenants.items() if not v["is_demo"]]), use_container_width=True)
-    st.dataframe(pd.DataFrame(plat["invoices"]), use_container_width=True)
-    st.stop()
+# -------------------------- Cash/bank --------------------------
+elif page=="الصندوق والبنك والشبكة":
+    st.dataframe(qdf("""SELECT a.code AS 'الكود',a.name AS 'الحساب',
+      a.opening_debit-a.opening_credit+COALESCE(SUM(jl.debit-jl.credit),0) AS 'الرصيد'
+      FROM accounts a LEFT JOIN journal_lines jl ON jl.account_code=a.code
+      WHERE a.code IN ('1101','1102','1103') GROUP BY a.code,a.name"""),use_container_width=True,hide_index=True)
+    st.caption("الأرصدة مشتقة من القيود اليومية المرحلة، ولا تُدخل يدوياً.")
 
-# ==============================================================================
-# TENANT WORKSPACE (EDITION A: مكتب ضمان السداد لتحصيل وسداد الديون)
-# ==============================================================================
-t_obj = tenants[sess["tenant_id"]]
-allowed = set(sess["perms"]) if sess["role"] != "Admin" else {k for k, _, _ in NAV}
-nav_keys = [k for k, _, _ in NAV if k in allowed]
-labels = {k: (ar if lang == "ar" else en) for k, ar, en in NAV}
+# -------------------------- Ledger & Trial balance --------------------------
+elif page=="دفتر الأستاذ وميزان المراجعة":
+    with db() as c:
+        accts=c.execute("SELECT * FROM accounts ORDER BY code").fetchall()
+        rows=[]
+        for a in accts:
+            totals=c.execute("SELECT COALESCE(SUM(debit),0) d,COALESCE(SUM(credit),0) cr FROM journal_lines WHERE account_code=?",(a["code"],)).fetchone()
+            debit=float(a["opening_debit"])+totals["d"]; credit=float(a["opening_credit"])+totals["cr"]
+            rows.append({"الكود":a["code"],"الحساب":a["name"],"مدين":debit,"دائن":credit,"الرصيد":debit-credit})
+    st.dataframe(pd.DataFrame(rows),use_container_width=True,hide_index=True)
+    st.subheader("حركة حساب تفصيلية")
+    codes=[x["code"] for x in accts]
+    code=st.selectbox("الحساب",codes,format_func=lambda x:f"{x} - {next(a['name'] for a in accts if a['code']==x)}")
+    st.dataframe(qdf("""SELECT je.entry_date AS 'التاريخ',je.entry_no AS 'القيد',je.description AS 'البيان',jl.debit AS 'مدين',jl.credit AS 'دائن'
+                       FROM journal_lines jl JOIN journal_entries je ON je.id=jl.entry_id WHERE jl.account_code=? ORDER BY je.entry_date,je.id""",(code,)),use_container_width=True,hide_index=True)
 
-with st.sidebar:
-    st.markdown(f"### 🏛️ {t_obj['org']['name']}")
-    if t_obj["is_demo"]:
-        st.warning("DEMO MODE")
-    st.session_state.theme = st.selectbox("المظهر", ["light", "dark"], index=0 if st.session_state.theme == "light" else 1)
-    st.session_state.nav = st.radio("القائمة", nav_keys, index=nav_keys.index(st.session_state.nav) if st.session_state.nav in nav_keys else 0, format_func=lambda k: labels[k])
+# -------------------------- Reports --------------------------
+elif page=="التقارير المالية":
+    with db() as c:
+        rev=c.execute("SELECT COALESCE(SUM(credit-debit),0) n FROM journal_lines jl JOIN accounts a ON a.code=jl.account_code WHERE a.category='revenue'").fetchone()["n"]
+        exp=c.execute("SELECT COALESCE(SUM(debit-credit),0) n FROM journal_lines jl JOIN accounts a ON a.code=jl.account_code WHERE a.category='expense'").fetchone()["n"]
+    a,b,d=st.columns(3); a.metric("الإيرادات",money(rev)); b.metric("المصروفات",money(exp)); d.metric("صافي الربح",money(rev-exp))
+    st.subheader("قائمة الدخل")
+    st.write({"الإيرادات":money(rev),"المصروفات":money(exp),"صافي الربح":money(rev-exp)})
+    st.subheader("المركز المالي - أرصدة الأستاذ")
+    st.dataframe(qdf("""SELECT a.code AS 'الكود',a.name AS 'الحساب',a.category AS 'التصنيف',
+      a.opening_debit-a.opening_credit+COALESCE(SUM(j.debit-j.credit),0) AS 'الرصيد'
+      FROM accounts a LEFT JOIN journal_lines j ON j.account_code=a.code GROUP BY a.code,a.name,a.category ORDER BY a.code"""),use_container_width=True,hide_index=True)
+    if st.button("تصدير ميزان المراجعة CSV"):
+        st.download_button("تنزيل CSV",qdf("SELECT * FROM accounts").to_csv(index=False).encode("utf-8-sig"),"accounts.csv","text/csv")
 
-nav = st.session_state.nav
-chart = t_obj["chart"]
-st.markdown(f'<div class="erp-top"><h3 style="margin:0;">{html.escape(labels[nav])}</h3><small>{html.escape(t_obj["org"]["name"])} | Tenant: {sess["tenant_id"]}</small></div>', unsafe_allow_html=True)
+# -------------------------- Users --------------------------
+elif page=="الموظفون والمستخدمون":
+    if not is_admin(): st.error("هذه الشاشة للإدارة فقط.")
+    else:
+        with st.form("user_add"):
+            a,b,d=st.columns(3); username=a.text_input("اسم المستخدم"); fullname=b.text_input("الاسم الكامل"); role=d.selectbox("الصلاحية",list(ROLES),format_func=lambda x:ROLES[x])
+            a,b=st.columns(2); password=a.text_input("كلمة المرور المؤقتة",type="password"); active=b.checkbox("الحساب نشط",True)
+            if st.form_submit_button("إنشاء مستخدم") and username.strip() and password:
+                with db() as c:
+                    try: c.execute("INSERT INTO users(username,full_name,password_hash,role,active) VALUES(?,?,?,?,?)",(username,fullname,pw_hash(password),role,int(active)))
+                    except sqlite3.IntegrityError: st.error("اسم المستخدم مستخدم مسبقاً")
+                    else: audit("إنشاء مستخدم",username,role); st.success("تم إنشاء المستخدم")
+        st.dataframe(qdf("SELECT username AS 'المستخدم',full_name AS 'الاسم',role AS 'الصلاحية',active AS 'نشط' FROM users"),use_container_width=True,hide_index=True)
 
-if nav == "dashboard":
-    tot_cp = sum(float(x["profit_amount"]) for x in t_obj["customer_profits"])
-    col_cp = sum(float(x["collected_profit"]) for x in t_obj["customer_profits"])
-    out_cp = sum(float(x["outstanding_profit"]) for x in t_obj["customer_profits"])
-    alloc_pd = sum(float(x["allocated_amount"]) for x in t_obj["profit_distributions"] if x["status"] != "Reversed")
-    paid_pd = sum(float(x["paid_amount"]) for x in t_obj["profit_distributions"] if x["status"] != "Reversed")
+# -------------------------- Settings --------------------------
+elif page=="الإعدادات والنسخ الاحتياطي":
+    st.subheader("تغيير كلمة المرور")
+    with st.form("change_pw"):
+        old=st.text_input("كلمة المرور الحالية",type="password"); new=st.text_input("كلمة المرور الجديدة",type="password"); confirm=st.text_input("تأكيد كلمة المرور",type="password")
+        if st.form_submit_button("تغيير كلمة المرور"):
+            with db() as c: rec=c.execute("SELECT password_hash FROM users WHERE username=?",(st.session_state.username,)).fetchone()
+            if not pw_verify(old,rec["password_hash"]): st.error("كلمة المرور الحالية غير صحيحة")
+            elif len(new)<10 or new!=confirm: st.error("اجعلها 10 أحرف على الأقل وتأكد من التطابق")
+            else:
+                with db() as c: c.execute("UPDATE users SET password_hash=? WHERE username=?",(pw_hash(new),st.session_state.username))
+                st.success("تم تغيير كلمة المرور")
+    st.subheader("النسخ الاحتياطي")
+    if st.button("إنشاء نسخة احتياطية لقاعدة البيانات"):
+        with open(DB_PATH,"rb") as f: data=f.read()
+        st.download_button("تنزيل نسخة SQLite",data,f"sadad_backup_{date.today()}.db","application/octet-stream")
+    st.warning("احفظ النسخ الاحتياطية في مكان آمن ومشفّر، ولا ترسل قاعدة البيانات عبر قنوات عامة.")
+    if is_admin():
+        st.subheader("سجل التدقيق")
+        st.dataframe(qdf("SELECT created_at AS 'التاريخ',username AS 'المستخدم',action AS 'العملية',item AS 'المرجع',details AS 'التفاصيل' FROM audit_log ORDER BY id DESC LIMIT 300"),use_container_width=True,hide_index=True)
 
-    c1, c2, c3, c4, c5 = st.columns(5)
-    c1.metric("أرباح العملاء المحققة", f"{tot_cp:,.2f}")
-    c2.metric("الأرباح المحصلة", f"{col_cp:,.2f}")
-    c3.metric("الأرباح غير المحصلة", f"{out_cp:,.2f}")
-    c4.metric("الموزع للشركاء", f"{alloc_pd:,.2f}")
-    c5.metric("المدفوع للشركاء", f"{paid_pd:,.2f}")
-
-    st.subheader("ملخص أرصدة الصندوق والبنك والشبكة")
-    b1, b2, b3 = st.columns(3)
-    b1.metric("الصندوق (1101)", f"{chart['1101']['bal']:,.2f} {DEFAULT_CURRENCY}")
-    b2.metric("البنك (1102)", f"{chart['1102']['bal']:,.2f} {DEFAULT_CURRENCY}")
-    b3.metric("الشبكة (1103)", f"{chart['1103']['bal']:,.2f} {DEFAULT_CURRENCY}")
-
-# ==============================================================================
-# CUSTOMER PROFIT TRACKING & PARTNER PROFIT DISTRIBUTION MODULE
-# ==============================================================================
-elif nav == "customer_profits":
-    tab_entry, tab_dist, tab_cp_rep, tab_pd_rep = st.tabs([
-        "A. تسجيل أرباح العملاء",
-        "C/D. توزيع الأرباح والاعتماد",
-        "B. تقارير أرباح العملاء",
-        "E. تقارير أرباح الشركاء",
-    ])
-
-    with tab_entry:
-        cust_opts = {f"{c['code']} - {c['name']}": c for c in t_obj["customers"]}
-        with st.form("cp_add_form", clear_on_submit=True):
-            c1, c2, c3, c4 = st.columns(4)
-            c_pick = c1.selectbox("العميل", list(cust_opts.keys()))
-            ref = c2.text_input("مرجع العملية / التمويل", value=f"FIN-{date.today().year}-{len(t_obj['customer_profits'])+101}")
-            p_amt = c3.number_input("مبلغ الربح المحقق", min_value=0.0, step=500.0)
-            p_col = c4.number_input("الربح المحصّل فعلياً", min_value=0.0, step=500.0)
-            c5, c6 = st.columns(2)
-            r_date = c5.date_input("تاريخ تحقق الربح", value=date.today())
-            notes = c6.text_input("ملاحظات")
-            if st.form_submit_button("💾 حفظ ربح العميل"):
-                if p_amt <= 0 or p_col > p_amt:
-                    st.error("تحقق من مبلغ الربح والمبلغ المحصل.")
-                else:
-                    cu = cust_opts[c_pick]
-                    pid = f"CP-{len(t_obj['customer_profits'])+1:04d}"
-                    out_amt = round(p_amt - p_col, 2)
-                    status = "Collected" if out_amt == 0 else ("Partially Collected" if p_col > 0 else "Outstanding")
-                    t_obj["customer_profits"].append({
-                        "profit_id": pid, "customer_code": cu["code"], "customer_name": cu["name"],
-                        "ref": ref.strip(), "profit_amount": float(p_amt), "realization_date": r_date.isoformat(),
-                        "collected_profit": float(p_col), "outstanding_profit": out_amt,
-                        "status": status, "notes": notes.strip(), "accountant": sess["username"],
-                        "distributed": False, "journal_posted": False,
-                    })
-                    log_audit(t_obj, sess["username"], "CREATE_CUSTOMER_PROFIT", pid, f"{cu['name']} = {p_amt}")
-                    st.success(f"تم تسجيل ربح العميل {pid}.")
-                    st.rerun()
-
-    with tab_dist:
-        pending_cps = [x for x in t_obj["customer_profits"] if not x["distributed"]]
-        if not pending_cps:
-            st.info("لا توجد أرباح عملاء غير موزعة حالياً (يمنع النظام التوزيع المكرر تلقائياً).")
+# -------------------------- AI assistant --------------------------
+elif page=="مساعد الذكاء الاصطناعي":
+    st.info("يعمل عند إضافة مفتاح OpenAI API في متغير البيئة OPENAI_API_KEY. لا ترسل بيانات الهوية أو الحسابات البنكية أو المستندات الحساسة إلى المساعد.")
+    question=st.text_area("اكتب سؤالك المحاسبي أو الإداري")
+    if st.button("إرسال للمساعد") and question.strip():
+        key=os.getenv("OPENAI_API_KEY")
+        if not key: st.error("لم يتم إعداد OPENAI_API_KEY على الخادم.")
         else:
-            pick_id = st.selectbox("اختر ربح عميل لتوزيعه", [x["profit_id"] for x in pending_cps])
-            cp = next(x for x in pending_cps if x["profit_id"] == pick_id)
-            st.write(f"العميل: **{cp['customer_name']}** | المرجع: **{cp['ref']}** | الربح القابل للتوزيع: **{cp['profit_amount']:,.2f} {DEFAULT_CURRENCY}**")
+            try:
+                from openai import OpenAI
+                client=OpenAI(api_key=key)
+                response=client.responses.create(
+                    model=os.getenv("OPENAI_MODEL","gpt-4.1-mini"),
+                    instructions="أنت مساعد محاسبي وإداري لمكتب تمويل في السعودية. قدم شرحاً عاماً، ولا تدّع اعتماد أهلية تمويلية أو فتوى نظامية. اطلب التحقق من اللوائح والجهات الرسمية عند الحاجة. لا تخترع بيانات.",
+                    input=question)
+                st.markdown(response.output_text)
+            except Exception as ex: st.error(f"تعذر الاتصال بالمساعد: {ex}")
 
-            active_partners = [p for p in t_obj["partners"] if p.get("active", True)]
-            use_custom = st.checkbox("تخصيص نسب مختلفة لهذه العملية فقط (Override)")
-            pct_map = {}
-            for p in active_partners:
-                if use_custom:
-                    pct_map[p["partner_id"]] = st.number_input(f"نسبة {p['name']} (%)", min_value=0.0, max_value=100.0, value=float(p["share_pct"]), key=f"ov_{pick_id}_{p['partner_id']}")
-                else:
-                    pct_map[p["partner_id"]] = float(p["share_pct"])
-
-            total_pct = round(sum(pct_map.values()), 2)
-            st.write(f"إجمالي النسب: **{total_pct}%**")
-            if st.button("✅ اعتماد التوزيع وترحيل القيد المحاسبي", disabled=(abs(total_pct - 100.0) > 0.01)):
-                jv_no = f"JV-PD-{len(t_obj['journal_entries'])+1:04d}"
-                for p in active_partners:
-                    pct = pct_map[p["partner_id"]]
-                    alloc = round(cp["profit_amount"] * pct / 100.0, 2)
-                    t_obj["profit_distributions"].append({
-                        "dist_id": f"PD-{len(t_obj['profit_distributions'])+1:04d}",
-                        "profit_id": cp["profit_id"], "customer_code": cp["customer_code"], "customer_name": cp["customer_name"],
-                        "ref": cp["ref"], "total_profit": cp["profit_amount"],
-                        "partner_id": p["partner_id"], "partner_name": p["name"], "partner_pct": pct,
-                        "allocated_amount": alloc, "paid_amount": 0.0, "remaining_amount": alloc,
-                        "dist_date": date.today().isoformat(), "payment_date": "", "status": "Approved", "journal_ref": jv_no,
-                    })
-                cp["distributed"] = True
-                if not cp["journal_posted"]:
-                    t_obj["journal_entries"].append({
-                        "jv_no": jv_no, "date": date.today().isoformat(), "debit": "5201", "credit": "2201",
-                        "amount": cp["profit_amount"], "desc": f"اعتماد توزيع أرباح {cp['profit_id']} ({cp['customer_name']})",
-                        "status": "Posted", "by": sess["username"], "ref": cp["profit_id"],
-                    })
-                    cp["journal_posted"] = True
-                rebuild_ledger(t_obj)
-                log_audit(t_obj, sess["username"], "APPROVE_PROFIT_DISTRIBUTION", cp["profit_id"], jv_no)
-                st.success(f"تم اعتماد التوزيع وترحيل القيد {jv_no}.")
-                st.rerun()
-
-        st.markdown("#### سداد مستحقات شريك")
-        unpaid = [d for d in t_obj["profit_distributions"] if d["remaining_amount"] > 0 and d["status"] != "Reversed"]
-        if unpaid:
-            pick_pd = st.selectbox("اختر بند توزيع للسداد", [f"{d['dist_id']} | {d['partner_name']} | المتبقي: {d['remaining_amount']:,.2f}" for d in unpaid])
-            d_obj = next(d for d in unpaid if pick_pd.startswith(d["dist_id"]))
-            pay_amt = st.number_input("مبلغ السداد للشريك", min_value=0.0, max_value=float(d_obj["remaining_amount"]), value=float(d_obj["remaining_amount"]))
-            if st.button("💸 تنفيذ السداد وترحيل القيد"):
-                d_obj["paid_amount"] = round(d_obj["paid_amount"] + pay_amt, 2)
-                d_obj["remaining_amount"] = round(d_obj["allocated_amount"] - d_obj["paid_amount"], 2)
-                d_obj["payment_date"] = date.today().isoformat()
-                d_obj["status"] = "Paid" if d_obj["remaining_amount"] == 0 else "Partially Paid"
-                t_obj["journal_entries"].append({
-                    "jv_no": f"JV-PAY-{len(t_obj['journal_entries'])+1:04d}", "date": date.today().isoformat(),
-                    "debit": "2201", "credit": "1102", "amount": pay_amt,
-                    "desc": f"سداد أرباح شريك {d_obj['partner_name']} ({d_obj['dist_id']})",
-                    "status": "Posted", "by": sess["username"], "ref": d_obj["dist_id"],
-                })
-                rebuild_ledger(t_obj)
-                log_audit(t_obj, sess["username"], "PAY_PARTNER_PROFIT", d_obj["dist_id"], str(pay_amt))
-                st.rerun()
-
-    with tab_cp_rep:
-        df_cp = pd.DataFrame(t_obj["customer_profits"])
-        q = st.text_input("بحث في أرباح العملاء")
-        if not df_cp.empty and q.strip():
-            df_cp = df_cp[df_cp.apply(lambda r: q.strip().lower() in json.dumps(r.to_dict(), ensure_ascii=False).lower(), axis=1)]
-        st.dataframe(df_cp, use_container_width=True)
-        html_cp = printable_report_html("تقرير أرباح العملاء المجمع", f"RPT-CP-{date.today().strftime('%Y%m%d')}", t_obj["org"], df_cp)
-        c1, c2 = st.columns(2)
-        c1.download_button("⬇️ تصدير Excel/CSV", df_cp.to_csv(index=False).encode("utf-8-sig"), "customer_profits.csv", "text/csv")
-        c2.download_button("🖨️ طباعة / HTML (PDF)", html_cp.encode("utf-8"), "customer_profits.html", "text/html")
-
-    with tab_pd_rep:
-        p_names = ["الكل"] + [p["name"] for p in t_obj["partners"]]
-        pick_p = st.selectbox("تصفية حسب الشريك", p_names)
-        df_pd = pd.DataFrame(t_obj["profit_distributions"])
-        if not df_pd.empty and pick_p != "الكل":
-            df_pd = df_pd[df_pd["partner_name"] == pick_p]
-        st.dataframe(df_pd, use_container_width=True)
-        if not df_pd.empty:
-            st.markdown("#### ملخص إجمالي أرباح كل شريك")
-            sum_df = df_pd.groupby("partner_name", as_index=False)[["allocated_amount", "paid_amount", "remaining_amount"]].sum()
-            st.dataframe(sum_df, use_container_width=True)
-            html_pd = printable_report_html(f"تقرير أرباح الشركاء — {pick_p}", f"RPT-PD-{date.today().strftime('%Y%m%d')}", t_obj["org"], df_pd)
-            c1, c2 = st.columns(2)
-            c1.download_button("⬇️ تصدير Excel/CSV", df_pd.to_csv(index=False).encode("utf-8-sig"), "partner_profits.csv", "text/csv")
-            c2.download_button("🖨️ طباعة / HTML (PDF)", html_pd.encode("utf-8"), "partner_profits.html", "text/html")
-
-# ==============================================================================
-# PARTNERS & EMPLOYEES (AUTO USER ACCOUNT + INVITATION LINK)
-# ==============================================================================
-elif nav == "partners":
-    st.subheader("إدارة الشركاء وإنشاء بواباتهم تلقائياً")
-    st.dataframe(pd.DataFrame(t_obj["partners"]), use_container_width=True)
-    with st.form("add_partner_form"):
-        c1, c2, c3, c4 = st.columns(4)
-        pn = c1.text_input("اسم الشريك")
-        pm = c2.text_input("الجوال")
-        ppct = c3.number_input("نسبة الربح %", min_value=0.0, max_value=100.0, value=10.0)
-        pcap = c4.number_input("رأس المال", min_value=0.0, step=5000.0)
-        if st.form_submit_button("إضافة شريك وإنشاء حسابه") and pn.strip():
-            pid = f"P-{len(t_obj['partners'])+1:02d}"
-            tok = f"TK-{secrets.token_hex(3).upper()}"
-            t_obj["partners"].append({"partner_id": pid, "name": pn.strip(), "mobile": pm.strip(), "email": "", "share_pct": ppct, "effective_date": date.today().isoformat(), "capital": pcap, "active": True, "token": tok})
-            uname = f"partner_{pid.lower()}"
-            t_obj["users"].append({"username": uname, "full_name": pn.strip(), "mobile": pm.strip(), "email": "", "pw_hash": hash_pw(tok), "role": "Partner", "active": True, "must_change": True, "epoch": 1, "perms": ["dashboard", "customer_profits"], "last_login": "لم يسجل بعد"})
-            log_audit(t_obj, sess["username"], "CREATE_PARTNER_AND_ACCOUNT", pid, uname)
-            st.success(f"تمت إضافة الشريك وإنشاء حسابه `{uname}` ورابط الدعوة.")
-            st.rerun()
-
-# ==============================================================================
-# CUSTOMERS, BANKS, FINS, ELIGIBILITY, VOUCHERS, JOURNALS, LEDGER, REPORTS
-# ==============================================================================
-elif nav == "customers":
-    st.dataframe(pd.DataFrame(t_obj["customers"]), use_container_width=True)
-
-elif nav in ("banks", "fins"):
-    pool = t_obj["banks"] if nav == "banks" else t_obj["fins"]
-    st.dataframe(pd.DataFrame([{"الجهة": k, **v} for k, v in pool.items()]), use_container_width=True)
-
-elif nav == "eligibility":
-    st.info("حاسبة الأهلية والمقارنة مربوطة بقاعدتي البنوك وشركات التمويل.")
-    st.dataframe(pd.DataFrame([{"الجهة": k, "APR %": v["apr"], "الحد الأدنى للراتب": v["min_sal"]} for k, v in {**t_obj["banks"], **t_obj["fins"]}.items()]), use_container_width=True)
-
-elif nav in ("receipts", "payments"):
-    kind = "receipt" if nav == "receipts" else "payment"
-    acc_opts = {f"{k} - {v['name']}": (k, v["name"]) for k, v in chart.items() if k.startswith("11")}
-    off_opts = {f"{k} - {v['name']}": k for k, v in chart.items() if not k.startswith("11")}
-    with st.form("v_add"):
-        c1, c2, c3 = st.columns(3)
-        party = c1.text_input("الطرف")
-        amt = c2.number_input("المبلغ", min_value=0.0, step=100.0)
-        method = c3.selectbox("الطريقة", ["نقداً", "تحويل بنكي", "شبكة / POS", "شيك"])
-        al = st.selectbox("الحساب", list(acc_opts.keys()))
-        ol = st.selectbox("الحساب المقابل", list(off_opts.keys()))
-        desc = st.text_input("البيان")
-        if st.form_submit_button("حفظ وترحيل") and amt > 0 and party.strip():
-            ac, an = acc_opts[al]
-            no = f"{'RV' if kind=='receipt' else 'PV'}-{len(t_obj['vouchers'])+1:04d}"
-            t_obj["vouchers"].append({"no": no, "kind": kind, "date": date.today().isoformat(), "party": party.strip(), "amount": amt, "method": method, "acc": ac, "acc_name": an, "offset": off_opts[ol], "desc": desc.strip(), "status": "Posted", "by": sess["username"], "rev_of": ""})
-            rebuild_ledger(t_obj)
-            log_audit(t_obj, sess["username"], "POST_VOUCHER", no)
-            st.rerun()
-
-elif nav == "register":
-    st.dataframe(pd.DataFrame(t_obj["vouchers"]), use_container_width=True)
-
-elif nav == "journals":
-    st.dataframe(pd.DataFrame(t_obj["journal_entries"]), use_container_width=True)
-
-elif nav in ("coa", "ledger", "reports"):
-    df_c = pd.DataFrame([{"الكود": k, "الحساب": v["name"], "النوع": v["type"], "الرصيد": round(v["bal"], 2)} for k, v in sorted(chart.items())])
-    st.dataframe(df_c, use_container_width=True)
-    html_r = printable_report_html("ميزان المراجعة وأرصدة الحسابات", f"TB-{date.today().strftime('%Y%m%d')}", t_obj["org"], df_c)
-    st.download_button("🖨️ طباعة / HTML (PDF)", html_r.encode("utf-8"), "trial_balance.html", "text/html")
-
-elif nav == "notifications":
-    st.info("تكامل WhatsApp Business API جاهز — يتطلب إدخال بيانات API الرسمية من الإعدادات لإرسال فعلي.")
-    tpl = st.text_area("قالب الرسالة", value="عزيزي العميل {name}، نذكركم بموعد استحقاق الدفعة بتاريخ {due_date} بمبلغ متبقٍ {remaining} ر.س.")
-    for c in t_obj["customers"]:
-        msg = tpl.format(name=c["name"], due_date=c["due_date"], remaining=f"{c['remaining']:,.2f}")
-        link = f"https://wa.me/{c['phone']}?text={urllib.parse.quote(msg)}"
-        st.markdown(f"- **{c['name']}** ({c['due_date']}): [فتح رابط WhatsApp جاهز]({link})")
-
-elif nav == "settings":
-    st.subheader("سجل التدقيق (Audit Trail)")
-    st.dataframe(pd.DataFrame(t_obj["audit_trail"]), use_container_width=True)
-    st.download_button("💾 نسخ احتياطي JSON", json.dumps(t_obj, ensure_ascii=False, indent=2).encode("utf-8"), f"{sess['tenant_id']}_backup.json", "application/json")
+st.caption("نسخة تأسيسية قابلة للتطوير. يجب إجراء اختبار محاسبي وأمني ونسخ احتياطي قبل استخدامها في الإنتاج.")
