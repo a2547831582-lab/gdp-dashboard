@@ -735,8 +735,72 @@ elif nav == "accounts":
 
 elif nav == "partners":
     df_pt = pd.read_sql_query("SELECT * FROM partners ORDER BY id", conn)
+    total_share = float(df_pt["share_pct"].sum()) if not df_pt.empty else 0.0
     st.subheader("الشركاء والنسب")
     st.dataframe(df_pt, use_container_width=True)
+    if not df_pt.empty and abs(total_share - 100.0) > 0.01:
+        st.warning(f"مجموع نسب الشركاء الحالي {total_share:.2f}% (يفضل أن يساوي 100%).")
+
+    pt_add, pt_edit, pt_del = st.tabs(["➕ إضافة شريك", "✏️ تعديل شريك", "🗑️ حذف شريك"])
+    with pt_add:
+        with st.form("pt_add_form", clear_on_submit=True):
+            c1, c2, c3, c4, c5 = st.columns(5)
+            pname = c1.text_input("اسم الشريك")
+            pphone = c2.text_input("الجوال")
+            pshare = c3.number_input("النسبة %", min_value=0.0, max_value=100.0, value=0.0, step=1.0)
+            pcap = c4.number_input("رأس المال", min_value=0.0, value=0.0, step=1000.0)
+            pwith = c5.number_input("المسحوبات", min_value=0.0, value=0.0, step=500.0)
+            if st.form_submit_button("حفظ الشريك") and pname.strip():
+                conn.execute(
+                    "INSERT INTO partners (name, phone, share_pct, capital, withdrawn) VALUES (?,?,?,?,?)",
+                    (pname.strip(), pphone.strip(), float(pshare), float(pcap), float(pwith)),
+                )
+                conn.commit()
+                st.success("تمت إضافة الشريك.")
+                st.rerun()
+
+    with pt_edit:
+        if df_pt.empty:
+            st.info("لا يوجد شركاء للتعديل.")
+        else:
+            pid = st.selectbox(
+                "اختر شريكاً للتعديل",
+                df_pt["id"].tolist(),
+                format_func=lambda i: f"{df_pt.loc[df_pt['id']==i,'name'].iloc[0]} ({df_pt.loc[df_pt['id']==i,'share_pct'].iloc[0]}%)",
+                key="pt_edit_sel",
+            )
+            prow = df_pt[df_pt["id"] == pid].iloc[0]
+            with st.form("pt_edit_form"):
+                c1, c2, c3, c4, c5 = st.columns(5)
+                pname = c1.text_input("اسم الشريك", value=str(prow["name"]))
+                pphone = c2.text_input("الجوال", value=str(prow["phone"]))
+                pshare = c3.number_input("النسبة %", min_value=0.0, max_value=100.0, value=float(prow["share_pct"]), step=1.0)
+                pcap = c4.number_input("رأس المال", min_value=0.0, value=float(prow["capital"]), step=1000.0)
+                pwith = c5.number_input("المسحوبات", min_value=0.0, value=float(prow["withdrawn"]), step=500.0)
+                if st.form_submit_button("تحديث بيانات الشريك") and pname.strip():
+                    conn.execute(
+                        "UPDATE partners SET name=?, phone=?, share_pct=?, capital=?, withdrawn=? WHERE id=?",
+                        (pname.strip(), pphone.strip(), float(pshare), float(pcap), float(pwith), int(pid)),
+                    )
+                    conn.commit()
+                    st.success("تم تحديث بيانات الشريك.")
+                    st.rerun()
+
+    with pt_del:
+        if df_pt.empty:
+            st.info("لا يوجد شركاء للحذف.")
+        else:
+            pid = st.selectbox(
+                "اختر شريكاً للحذف",
+                df_pt["id"].tolist(),
+                format_func=lambda i: f"{df_pt.loc[df_pt['id']==i,'name'].iloc[0]} ({df_pt.loc[df_pt['id']==i,'share_pct'].iloc[0]}%)",
+                key="pt_del_sel",
+            )
+            if st.button("تأكيد حذف الشريك", type="primary"):
+                conn.execute("DELETE FROM partners WHERE id=?", (int(pid),))
+                conn.commit()
+                st.success("تم حذف الشريك.")
+                st.rerun()
 
     st.subheader("تسجيل ربح من عميل")
     custs = conn.execute("SELECT code, name FROM customers ORDER BY name").fetchall()
