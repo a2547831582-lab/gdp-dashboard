@@ -75,6 +75,7 @@ def get_conn(db_path: str) -> sqlite3.Connection:
     os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
     conn = sqlite3.connect(db_path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON;")
     return conn
 
 
@@ -162,9 +163,15 @@ def init_db(conn: sqlite3.Connection) -> None:
             credit_code TEXT NOT NULL,
             amount REAL NOT NULL,
             description TEXT DEFAULT '',
+            source_type TEXT NOT NULL DEFAULT 'manual',
+            source_voucher_id INTEGER,
             status TEXT NOT NULL DEFAULT 'Posted',
-            created_by TEXT NOT NULL
+            created_by TEXT NOT NULL,
+            FOREIGN KEY (source_voucher_id) REFERENCES vouchers(id) ON DELETE CASCADE
         );
+
+        CREATE INDEX IF NOT EXISTS idx_vouchers_acc_status ON vouchers(acc_code, status);
+        CREATE INDEX IF NOT EXISTS idx_jv_voucher_id ON journal_entries(source_voucher_id);
 
         CREATE TABLE IF NOT EXISTS partners (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -218,6 +225,12 @@ def init_db(conn: sqlite3.Connection) -> None:
         """
     )
 
+    cols = {r["name"] for r in cur.execute("PRAGMA table_info(journal_entries)").fetchall()}
+    if "source_type" not in cols:
+        cur.execute("ALTER TABLE journal_entries ADD COLUMN source_type TEXT NOT NULL DEFAULT 'manual'")
+    if "source_voucher_id" not in cols:
+        cur.execute("ALTER TABLE journal_entries ADD COLUMN source_voucher_id INTEGER")
+
     if cur.execute("SELECT COUNT(*) FROM org_settings").fetchone()[0] == 0:
         cur.execute(
             "INSERT INTO org_settings (id, name, cr_number, phone, address, mgmt_report_token) VALUES (1, ?, ?, ?, ?, ?)",
@@ -254,12 +267,41 @@ def init_db(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+def sync_voucher_journal(conn: sqlite3.Connection, voucher_id: int, username: str) -> None:
+    v = conn.execute("SELECT * FROM vouchers WHERE id = ?", (int(voucher_id),)).fetchone()
+    if not v:
+        return
+
+    dr, cr = (v["acc_code"], v["offset_code"]) if v["kind"] == "receipt" else (v["offset_code"], v["acc_code"])
+    desc = f"{KIND_AR.get(v['kind'], v['kind'])} رقم {v['voucher_no']} — {v['party']}" + (f" ({v['description']})" if v["description"] else "")
+    jv_no = f"قيد-{v['voucher_no']}"
+
+    existing = conn.execute("SELECT id FROM journal_entries WHERE source_voucher_id = ?", (int(voucher_id),)).fetchone()
+    if v["status"] == "Posted":
+        if existing:
+            conn.execute(
+                """UPDATE journal_entries
+                   SET jv_no=?, j_date=?, debit_code=?, credit_code=?, amount=?, description=?, status='Posted'
+                   WHERE id=?""",
+                (jv_no, v["v_date"], dr, cr, float(v["amount"]), desc, int(existing["id"])),
+            )
+        else:
+            conn.execute(
+                """INSERT INTO journal_entries
+                   (jv_no, j_date, debit_code, credit_code, amount, description, source_type, source_voucher_id, status, created_by)
+                   VALUES (?,?,?,?,?,?,'voucher',?,'Posted',?)""",
+                (jv_no, v["v_date"], dr, cr, float(v["amount"]), desc, int(voucher_id), username),
+            )
+    else:
+        conn.execute("DELETE FROM journal_entries WHERE source_voucher_id = ?", (int(voucher_id),))
+
+
 def zero_operational_data(conn: sqlite3.Connection) -> None:
     conn.executescript(
         """
-        DELETE FROM customers;
-        DELETE FROM vouchers;
         DELETE FROM journal_entries;
+        DELETE FROM vouchers;
+        DELETE FROM customers;
         DELETE FROM customer_profits;
         DELETE FROM assessments;
         DELETE FROM partners;
@@ -278,10 +320,6 @@ def compute_balances(conn: sqlite3.Connection) -> dict[str, float]:
             bals[dr] += amt if btype.get(dr) == "مدين" else -amt
         if cr in bals:
             bals[cr] += amt if btype.get(cr) == "دائن" else -amt
-
-    for v in conn.execute("SELECT kind, amount, acc_code, offset_code FROM vouchers WHERE status='Posted'"):
-        dr, cr = (v["acc_code"], v["offset_code"]) if v["kind"] == "receipt" else (v["offset_code"], v["acc_code"])
-        post(dr, cr, float(v["amount"]))
 
     for j in conn.execute("SELECT debit_code, credit_code, amount FROM journal_entries WHERE status='Posted'"):
         post(j["debit_code"], j["credit_code"], float(j["amount"]))
@@ -569,18 +607,9 @@ if nav == "dashboard":
 elif nav == "customers":
     df_c = pd.read_sql_query("SELECT * FROM customers ORDER BY id DESC", conn)
     df_c_view = df_c.rename(columns={
-        "id": "م",
-        "code": "الرمز",
-        "name": "الاسم",
-        "phone": "الجوال",
-        "sector": "القطاع",
-        "salary": "الراتب",
-        "installments": "الأقساط",
-        "obligations": "التزامات أخرى",
-        "simah": "سمة",
-        "total_debt": "إجمالي الدين",
-        "paid_amount": "المدفوع",
-        "notes": "ملاحظات",
+        "id": "م", "code": "الرمز", "name": "الاسم", "phone": "الجوال", "sector": "القطاع",
+        "salary": "الراتب", "installments": "الأقساط", "obligations": "التزامات أخرى",
+        "simah": "سمة", "total_debt": "إجمالي الدين", "paid_amount": "المدفوع", "notes": "ملاحظات",
     })
     render_table_ar(df_c_view, "لا يوجد عملاء مسجلون")
     t1, t2, t3 = st.tabs(["➕ إضافة عميل", "✏️ تعديل عميل", "🗑️ حذف عميل"])
@@ -605,6 +634,7 @@ elif nav == "customers":
                     conn.commit()
                     st.rerun()
                 except sqlite3.IntegrityError as e:
+                    conn.rollback()
                     st.error(f"تعذر حفظ العميل: {e}")
     with t2:
         if df_c.empty:
@@ -683,20 +713,14 @@ elif nav == "eligibility":
                         )
                         reports.append(r)
                     except sqlite3.IntegrityError as e:
+                        conn.rollback()
                         st.error(f"تعذر حفظ كشف الأهلية لـ {p['name']}: {e}")
                 conn.commit()
                 st.session_state["last_reports"] = reports
 
     for idx, r in enumerate(st.session_state.get("last_reports", [])):
         badge = "✅ مؤهل" if r["eligible"] else "❌ غير مؤهل"
-        office_pct = st.number_input(
-            "نسبة ربح/أتعاب المكتب من المبلغ التقديري (%)",
-            min_value=0.0,
-            max_value=50.0,
-            value=10.0,
-            step=0.5,
-            key=f"office_pct_{idx}",
-        )
+        office_pct = st.number_input("نسبة ربح/أتعاب المكتب من المبلغ التقديري (%)", min_value=0.0, max_value=50.0, value=10.0, step=0.5, key=f"office_pct_{idx}")
         office_profit = round(float(r["estimated_amount"]) * (office_pct / 100.0), 2)
         st.markdown(
             f"""<div class="box">
@@ -748,24 +772,13 @@ elif nav == "providers":
     df_p_view["kind"] = df_p_view["kind"].map(lambda k: PROVIDER_KIND_AR.get(k, k))
     df_p_view["active"] = df_p_view["active"].map(lambda v: "نشط" if int(v) == 1 else "موقوف")
     df_p_view = df_p_view.rename(columns={
-        "id": "م",
-        "kind": "النوع",
-        "name": "الاسم",
-        "product": "المنتج",
-        "gov_dbr": "حد التحمل حكومي",
-        "priv_dbr": "حد التحمل خاص",
-        "min_salary": "الحد الأدنى للراتب",
-        "apr": "النسبة %",
-        "max_months": "أقصى مدة (أشهر)",
-        "fee_pct": "الرسوم %",
-        "fee_cap": "سقف الرسوم",
-        "max_amount": "أقصى مبلغ",
-        "active": "الحالة",
+        "id": "م", "kind": "النوع", "name": "الاسم", "product": "المنتج",
+        "gov_dbr": "حد التحمل حكومي", "priv_dbr": "حد التحمل خاص", "min_salary": "الحد الأدنى للراتب",
+        "apr": "النسبة %", "max_months": "أقصى مدة (أشهر)", "fee_pct": "الرسوم %",
+        "fee_cap": "سقف الرسوم", "max_amount": "أقصى مبلغ", "active": "الحالة",
     })
     render_table_ar(df_p_view, "لا توجد جهات تمويلية مسجلة")
-
     p_add, p_edit, p_del = st.tabs(["➕ إضافة جهة", "✏️ تعديل جهة", "🗑️ حذف جهة"])
-
     with p_add:
         with st.form("p_add_form", clear_on_submit=True):
             c1, c2, c3, c4 = st.columns(4)
@@ -791,21 +804,15 @@ elif nav == "providers":
                         (kind, name.strip(), prod.strip(), float(gov_dbr), float(priv_dbr), float(min_sal), float(apr), int(max_m), float(fee_pct), float(fee_cap), float(max_amt), int(active)),
                     )
                     conn.commit()
-                    st.success("تمت إضافة الجهة.")
                     st.rerun()
                 except sqlite3.IntegrityError as e:
+                    conn.rollback()
                     st.error(f"تعذر إضافة الجهة: {e}")
-
     with p_edit:
         if df_p.empty:
             st.info("لا توجد جهات للتعديل.")
         else:
-            pid = st.selectbox(
-                "اختر جهة للتعديل",
-                df_p["id"].tolist(),
-                format_func=lambda i: f"{df_p.loc[df_p['id']==i,'name'].iloc[0]} — {df_p.loc[df_p['id']==i,'product'].iloc[0]}",
-                key="p_edit_sel",
-            )
+            pid = st.selectbox("اختر جهة للتعديل", df_p["id"].tolist(), format_func=lambda i: f"{df_p.loc[df_p['id']==i,'name'].iloc[0]} — {df_p.loc[df_p['id']==i,'product'].iloc[0]}", key="p_edit_sel")
             prow = df_p[df_p["id"] == pid].iloc[0]
             with st.form("p_edit_form"):
                 c1, c2, c3, c4 = st.columns(4)
@@ -824,33 +831,20 @@ elif nav == "providers":
                 max_amt = c11.number_input("أقصى مبلغ للتمويل", min_value=0.0, value=float(prow["max_amount"]), step=50000.0)
                 active = c12.selectbox("الحالة", [1, 0], index=0 if int(prow["active"]) == 1 else 1, format_func=lambda v: "نشط" if v == 1 else "موقوف")
                 if st.form_submit_button("تحديث الجهة") and name.strip():
-                    try:
-                        conn.execute(
-                            """UPDATE providers
-                               SET kind=?, name=?, product=?, gov_dbr=?, priv_dbr=?, min_salary=?, apr=?, max_months=?, fee_pct=?, fee_cap=?, max_amount=?, active=?
-                               WHERE id=?""",
-                            (kind, name.strip(), prod.strip(), float(gov_dbr), float(priv_dbr), float(min_sal), float(apr), int(max_m), float(fee_pct), float(fee_cap), float(max_amt), int(active), int(pid)),
-                        )
-                        conn.commit()
-                        st.success("تم تحديث بيانات الجهة.")
-                        st.rerun()
-                    except sqlite3.IntegrityError as e:
-                        st.error(f"تعذر تحديث الجهة: {e}")
-
+                    conn.execute(
+                        """UPDATE providers SET kind=?, name=?, product=?, gov_dbr=?, priv_dbr=?, min_salary=?, apr=?, max_months=?, fee_pct=?, fee_cap=?, max_amount=?, active=? WHERE id=?""",
+                        (kind, name.strip(), prod.strip(), float(gov_dbr), float(priv_dbr), float(min_sal), float(apr), int(max_m), float(fee_pct), float(fee_cap), float(max_amt), int(active), int(pid)),
+                    )
+                    conn.commit()
+                    st.rerun()
     with p_del:
         if df_p.empty:
             st.info("لا توجد جهات للحذف.")
         else:
-            pid = st.selectbox(
-                "اختر جهة للحذف",
-                df_p["id"].tolist(),
-                format_func=lambda i: f"{df_p.loc[df_p['id']==i,'name'].iloc[0]} — {df_p.loc[df_p['id']==i,'product'].iloc[0]}",
-                key="p_del_sel",
-            )
+            pid = st.selectbox("اختر جهة للحذف", df_p["id"].tolist(), format_func=lambda i: f"{df_p.loc[df_p['id']==i,'name'].iloc[0]} — {df_p.loc[df_p['id']==i,'product'].iloc[0]}", key="p_del_sel")
             if st.button("تأكيد حذف الجهة", type="primary"):
                 conn.execute("DELETE FROM providers WHERE id=?", (int(pid),))
                 conn.commit()
-                st.success("تم حذف الجهة.")
                 st.rerun()
 
 elif nav == "vouchers":
@@ -864,32 +858,20 @@ elif nav == "vouchers":
         df_v_view["kind"] = df_v_view["kind"].map(lambda k: KIND_AR.get(k, k))
         df_v_view["status"] = df_v_view["status"].map(lambda s: STATUS_AR.get(s, s))
         df_v_view = df_v_view.rename(columns={
-            "id": "م",
-            "voucher_no": "رقم السند",
-            "kind": "النوع",
-            "v_date": "التاريخ",
-            "party": "العميل / المستفيد",
-            "amount": "المبلغ",
-            "method": "الطريقة",
-            "acc_code": "الحساب",
-            "offset_code": "الحساب المقابل",
-            "description": "البيان",
-            "status": "الحالة",
-            "created_by": "المستخدم",
+            "id": "م", "voucher_no": "رقم السند", "kind": "النوع", "v_date": "التاريخ",
+            "party": "العميل / المستفيد", "amount": "المبلغ", "method": "الطريقة",
+            "acc_code": "الحساب", "offset_code": "الحساب المقابل", "description": "البيان",
+            "status": "الحالة", "created_by": "المستخدم",
         })
 
-    t_add, t_edit, t_del, t_rev = st.tabs([
-        "➕ إضافة سند",
-        "✏️ تعديل سند",
-        "🗑️ حذف سند",
-        "🖨️ قائمة السندات والطباعة",
-    ])
+    t_add, t_edit, t_del, t_rev = st.tabs(["➕ إضافة سند", "✏️ تعديل سند", "🗑️ حذف سند", "🖨️ قائمة السندات والطباعة"])
 
     with t_add:
         with st.form("v_add", clear_on_submit=True):
             c1, c2, c3, c4 = st.columns(4)
             kind = c1.selectbox("النوع", ["receipt", "payment"], format_func=lambda k: KIND_AR.get(k, k))
-            v_no = c2.text_input("رقم السند", value=f"{'قبض' if kind=='receipt' else 'صرف'}-{conn.execute('SELECT COUNT(*) FROM vouchers').fetchone()[0]+1:04d}")
+            next_num = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM vouchers").fetchone()[0]
+            v_no = c2.text_input("رقم السند", value=f"{'قبض' if kind=='receipt' else 'صرف'}-{next_num:04d}")
             party = c3.text_input("العميل / المستفيد")
             amt = c4.number_input("المبلغ", min_value=0.0, step=100.0)
             c5, c6, c7, c8 = st.columns(4)
@@ -898,18 +880,21 @@ elif nav == "vouchers":
             acc_c = acc_opts[c7.selectbox("الصندوق / البنك / الشبكة", acc_keys)]
             off_c = acc_opts[c8.selectbox("الحساب المقابل", acc_keys, index=min(6, len(acc_keys) - 1))]
             desc = st.text_input("البيان")
-            status = st.selectbox("الحالة", ["Draft", "Posted"], format_func=lambda s: STATUS_AR.get(s, s))
+            status = st.selectbox("الحالة", ["Posted", "Draft"], format_func=lambda s: STATUS_AR.get(s, s))
             if st.form_submit_button("حفظ السند") and amt > 0 and party.strip():
                 try:
-                    conn.execute(
+                    cur = conn.execute(
                         "INSERT INTO vouchers (voucher_no, kind, v_date, party, amount, method, acc_code, offset_code, description, status, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                        (v_no.strip(), kind, v_date.isoformat(), party.strip(), amt, method, acc_c, off_c, desc.strip(), status, user["username"]),
+                        (v_no.strip(), kind, v_date.isoformat(), party.strip(), float(amt), method, acc_c, off_c, desc.strip(), status, user["username"]),
                     )
+                    vid_new = cur.lastrowid
+                    sync_voucher_journal(conn, int(vid_new), user["username"])
                     conn.commit()
-                    st.success("تم حفظ السند.")
+                    st.success("تم حفظ السند وترحيل القيد اليومي تلقائياً." if status == "Posted" else "تم حفظ السند كمسودة.")
                     st.rerun()
                 except sqlite3.IntegrityError as e:
-                    st.error(f"تعذر حفظ السند: {e}")
+                    conn.rollback()
+                    st.error(f"تعذر حفظ السند (تحقق من عدم تكرار رقم السند): {e}")
 
     with t_edit:
         if df_v.empty:
@@ -952,10 +937,12 @@ elif nav == "vouchers":
                                WHERE id=?""",
                             (v_no.strip(), kind, v_date.isoformat(), party.strip(), float(amt), method, acc_c, off_c, desc.strip(), status, int(vid_e)),
                         )
+                        sync_voucher_journal(conn, int(vid_e), user["username"])
                         conn.commit()
-                        st.success("تم تحديث السند.")
+                        st.success("تم تحديث السند ومزامنة القيد اليومي.")
                         st.rerun()
                     except sqlite3.IntegrityError as e:
+                        conn.rollback()
                         st.error(f"تعذر تحديث السند: {e}")
 
     with t_del:
@@ -969,9 +956,10 @@ elif nav == "vouchers":
                 key="v_del_sel",
             )
             if st.button("تأكيد حذف السند نهائياً", type="primary"):
+                conn.execute("DELETE FROM journal_entries WHERE source_voucher_id=?", (int(vid_d),))
                 conn.execute("DELETE FROM vouchers WHERE id=?", (int(vid_d),))
                 conn.commit()
-                st.success("تم حذف السند.")
+                st.success("تم حذف السند وقيده اليومي.")
                 st.rerun()
 
     with t_rev:
@@ -986,13 +974,16 @@ elif nav == "vouchers":
             c1, c2, c3 = st.columns(3)
             if c1.button("ترحيل السند"):
                 conn.execute("UPDATE vouchers SET status='Posted' WHERE id=?", (int(vid_p),))
+                sync_voucher_journal(conn, int(vid_p), user["username"])
                 conn.commit()
                 st.rerun()
             if c2.button("إلغاء السند"):
                 conn.execute("UPDATE vouchers SET status='Cancelled' WHERE id=?", (int(vid_p),))
+                sync_voucher_journal(conn, int(vid_p), user["username"])
                 conn.commit()
                 st.rerun()
             if c3.button("حذف السند"):
+                conn.execute("DELETE FROM journal_entries WHERE source_voucher_id=?", (int(vid_p),))
                 conn.execute("DELETE FROM vouchers WHERE id=?", (int(vid_p),))
                 conn.commit()
                 st.rerun()
@@ -1001,12 +992,7 @@ elif nav == "vouchers":
             st.subheader("معاينة وطباعة السند")
             vrow_p = df_v[df_v["id"] == vid_p].iloc[0]
             voucher_html = render_printable_voucher(vrow_p, org, acc_names)
-            st.download_button(
-                "⬇️ تحميل السند كملف للطباعة",
-                voucher_html.encode("utf-8"),
-                file_name=f"سند_{vrow_p['voucher_no']}.html",
-                mime="text/html",
-            )
+            st.download_button("⬇️ تحميل السند كملف للطباعة", voucher_html.encode("utf-8"), file_name=f"سند_{vrow_p['voucher_no']}.html", mime="text/html")
             components.html(voucher_html, height=480, scrolling=True)
 
 elif nav == "treasury":
@@ -1015,15 +1001,16 @@ elif nav == "treasury":
         with tab:
             st.metric(title, f"{bals.get(code, 0):,.2f} {CURRENCY}")
             df_t = pd.read_sql_query(
-                """SELECT voucher_no AS "رقم السند", kind AS "النوع", v_date AS "التاريخ",
-                          party AS "العميل / المستفيد", amount AS "المبلغ", method AS "الطريقة",
-                          status AS "الحالة", description AS "البيان"
-                   FROM vouchers WHERE acc_code=? ORDER BY id DESC""",
+                """SELECT j.jv_no AS "رقم القيد", j.j_date AS "التاريخ", j.debit_code AS "مدين",
+                          j.credit_code AS "دائن", j.amount AS "المبلغ", j.description AS "البيان",
+                          j.status AS "الحالة"
+                   FROM journal_entries j
+                   WHERE j.debit_code=? OR j.credit_code=?
+                   ORDER BY j.id DESC""",
                 conn,
-                params=(code,),
+                params=(code, code),
             )
             if not df_t.empty:
-                df_t["النوع"] = df_t["النوع"].map(lambda k: KIND_AR.get(k, k))
                 df_t["الحالة"] = df_t["الحالة"].map(lambda s: STATUS_AR.get(s, s))
             render_table_ar(df_t, "لا توجد حركات مسجلة لهذا الحساب")
 
@@ -1031,18 +1018,19 @@ elif nav == "journals":
     df_j = pd.read_sql_query(
         """SELECT id AS "م", jv_no AS "رقم القيد", j_date AS "التاريخ", debit_code AS "مدين",
                   credit_code AS "دائن", amount AS "المبلغ", description AS "البيان",
-                  status AS "الحالة", created_by AS "المستخدم"
+                  source_type AS "المصدر", status AS "الحالة", created_by AS "المستخدم"
            FROM journal_entries ORDER BY id DESC""",
         conn,
     )
     if not df_j.empty:
+        df_j["المصدر"] = df_j["المصدر"].map(lambda s: "سند" if s == "voucher" else "يدوي")
         df_j["الحالة"] = df_j["الحالة"].map(lambda s: STATUS_AR.get(s, s))
     render_table_ar(df_j, "لا توجد قيود يومية مسجلة")
     accs = conn.execute("SELECT code, name FROM accounts ORDER BY code").fetchall()
     acc_opts = {f"{a['code']} - {a['name']}": a["code"] for a in accs}
     with st.form("j_add", clear_on_submit=True):
         c1, c2, c3, c4 = st.columns(4)
-        jv_no = c1.text_input("رقم القيد", value=f"قيد-{conn.execute('SELECT COUNT(*) FROM journal_entries').fetchone()[0]+1:04d}")
+        jv_no = c1.text_input("رقم القيد", value=f"قيد-{conn.execute('SELECT COALESCE(MAX(id),0)+1 FROM journal_entries').fetchone()[0]:04d}")
         dr = acc_opts[c2.selectbox("مدين", list(acc_opts.keys()))]
         cr = acc_opts[c3.selectbox("دائن", list(acc_opts.keys()), index=min(1, len(acc_opts) - 1))]
         amt = c4.number_input("المبلغ", min_value=0.0, step=100.0)
@@ -1050,24 +1038,21 @@ elif nav == "journals":
         if st.form_submit_button("ترحيل قيد") and amt > 0:
             try:
                 conn.execute(
-                    "INSERT INTO journal_entries (jv_no, j_date, debit_code, credit_code, amount, description, status, created_by) VALUES (?,?,?,?,?,?,'Posted',?)",
+                    "INSERT INTO journal_entries (jv_no, j_date, debit_code, credit_code, amount, description, source_type, status, created_by) VALUES (?,?,?,?,?,?,'manual','Posted',?)",
                     (jv_no.strip(), date.today().isoformat(), dr, cr, amt, desc.strip(), user["username"]),
                 )
                 conn.commit()
                 st.rerun()
             except sqlite3.IntegrityError as e:
+                conn.rollback()
                 st.error(f"تعذر ترحيل القيد: {e}")
 
 elif nav == "accounts":
     df_a = pd.read_sql_query("SELECT * FROM accounts ORDER BY code", conn)
     df_a["current_balance"] = df_a["code"].map(lambda c: round(bals.get(c, 0.0), 2))
     df_a_view = df_a.rename(columns={
-        "code": "رقم الحساب",
-        "name": "اسم الحساب",
-        "acc_type": "النوع",
-        "bal_type": "طبيعة الرصيد",
-        "opening_bal": "الرصيد الافتتاحي",
-        "current_balance": "الرصيد الحالي",
+        "code": "رقم الحساب", "name": "اسم الحساب", "acc_type": "النوع",
+        "bal_type": "طبيعة الرصيد", "opening_bal": "الرصيد الافتتاحي", "current_balance": "الرصيد الحالي",
     })
     render_table_ar(df_a_view, "لا توجد حسابات مسجلة")
     st.download_button("⬇️ تصدير ميزان المراجعة (CSV)", df_a_view.to_csv(index=False).encode("utf-8-sig"), "ميزان_المراجعة.csv", "text/csv")
@@ -1077,12 +1062,8 @@ elif nav == "partners":
     total_share = float(df_pt["share_pct"].sum()) if not df_pt.empty else 0.0
     st.subheader("الشركاء والنسب")
     df_pt_view = df_pt.rename(columns={
-        "id": "م",
-        "name": "اسم الشريك",
-        "phone": "الجوال",
-        "share_pct": "النسبة %",
-        "capital": "رأس المال",
-        "withdrawn": "المسحوبات",
+        "id": "م", "name": "اسم الشريك", "phone": "الجوال",
+        "share_pct": "النسبة %", "capital": "رأس المال", "withdrawn": "المسحوبات",
     })
     render_table_ar(df_pt_view, "لا يوجد شركاء مسجلون")
     if not df_pt.empty and abs(total_share - 100.0) > 0.01:
@@ -1098,24 +1079,14 @@ elif nav == "partners":
             pcap = c4.number_input("رأس المال", min_value=0.0, value=0.0, step=1000.0)
             pwith = c5.number_input("المسحوبات", min_value=0.0, value=0.0, step=500.0)
             if st.form_submit_button("حفظ الشريك") and pname.strip():
-                conn.execute(
-                    "INSERT INTO partners (name, phone, share_pct, capital, withdrawn) VALUES (?,?,?,?,?)",
-                    (pname.strip(), pphone.strip(), float(pshare), float(pcap), float(pwith)),
-                )
+                conn.execute("INSERT INTO partners (name, phone, share_pct, capital, withdrawn) VALUES (?,?,?,?,?)", (pname.strip(), pphone.strip(), float(pshare), float(pcap), float(pwith)))
                 conn.commit()
-                st.success("تمت إضافة الشريك.")
                 st.rerun()
-
     with pt_edit:
         if df_pt.empty:
             st.info("لا يوجد شركاء للتعديل.")
         else:
-            pid = st.selectbox(
-                "اختر شريكاً للتعديل",
-                df_pt["id"].tolist(),
-                format_func=lambda i: f"{df_pt.loc[df_pt['id']==i,'name'].iloc[0]} ({df_pt.loc[df_pt['id']==i,'share_pct'].iloc[0]}%)",
-                key="pt_edit_sel",
-            )
+            pid = st.selectbox("اختر شريكاً للتعديل", df_pt["id"].tolist(), format_func=lambda i: f"{df_pt.loc[df_pt['id']==i,'name'].iloc[0]} ({df_pt.loc[df_pt['id']==i,'share_pct'].iloc[0]}%)", key="pt_edit_sel")
             prow = df_pt[df_pt["id"] == pid].iloc[0]
             with st.form("pt_edit_form"):
                 c1, c2, c3, c4, c5 = st.columns(5)
@@ -1125,28 +1096,17 @@ elif nav == "partners":
                 pcap = c4.number_input("رأس المال", min_value=0.0, value=float(prow["capital"]), step=1000.0)
                 pwith = c5.number_input("المسحوبات", min_value=0.0, value=float(prow["withdrawn"]), step=500.0)
                 if st.form_submit_button("تحديث بيانات الشريك") and pname.strip():
-                    conn.execute(
-                        "UPDATE partners SET name=?, phone=?, share_pct=?, capital=?, withdrawn=? WHERE id=?",
-                        (pname.strip(), pphone.strip(), float(pshare), float(pcap), float(pwith), int(pid)),
-                    )
+                    conn.execute("UPDATE partners SET name=?, phone=?, share_pct=?, capital=?, withdrawn=? WHERE id=?", (pname.strip(), pphone.strip(), float(pshare), float(pcap), float(pwith), int(pid)))
                     conn.commit()
-                    st.success("تم تحديث بيانات الشريك.")
                     st.rerun()
-
     with pt_del:
         if df_pt.empty:
             st.info("لا يوجد شركاء للحذف.")
         else:
-            pid = st.selectbox(
-                "اختر شريكاً للحذف",
-                df_pt["id"].tolist(),
-                format_func=lambda i: f"{df_pt.loc[df_pt['id']==i,'name'].iloc[0]} ({df_pt.loc[df_pt['id']==i,'share_pct'].iloc[0]}%)",
-                key="pt_del_sel",
-            )
+            pid = st.selectbox("اختر شريكاً للحذف", df_pt["id"].tolist(), format_func=lambda i: f"{df_pt.loc[df_pt['id']==i,'name'].iloc[0]} ({df_pt.loc[df_pt['id']==i,'share_pct'].iloc[0]}%)", key="pt_del_sel")
             if st.button("تأكيد حذف الشريك", type="primary"):
                 conn.execute("DELETE FROM partners WHERE id=?", (int(pid),))
                 conn.commit()
-                st.success("تم حذف الشريك.")
                 st.rerun()
 
     st.subheader("تسجيل ربح من عميل")
@@ -1184,12 +1144,9 @@ elif nav == "partners":
             for _, pt in df_pt.iterrows():
                 pct = float(pt["share_pct"]) / 100.0
                 rows.append({
-                    "العميل": cp["العميل"],
-                    "المرجع": cp["المرجع"],
-                    "ربح العميل": cp["الربح المحقق"],
-                    "المبلغ المحصل": cp["المبلغ المحصل"],
-                    "الشريك": pt["name"],
-                    "النسبة %": pt["share_pct"],
+                    "العميل": cp["العميل"], "المرجع": cp["المرجع"],
+                    "ربح العميل": cp["الربح المحقق"], "المبلغ المحصل": cp["المبلغ المحصل"],
+                    "الشريك": pt["name"], "النسبة %": pt["share_pct"],
                     "حصة من الربح": round(float(cp["الربح المحقق"]) * pct, 2),
                     "حصة من المحصل": round(float(cp["المبلغ المحصل"]) * pct, 2),
                 })
