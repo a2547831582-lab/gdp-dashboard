@@ -78,6 +78,66 @@ def get_conn(db_path: str) -> sqlite3.Connection:
     return conn
 
 
+def ensure_partner_account(conn: sqlite3.Connection, partner_id: int, partner_name: str) -> str:
+    row = conn.execute("SELECT capital_acc_code FROM partners WHERE id = ?", (int(partner_id),)).fetchone()
+    old_code = row["capital_acc_code"] if row else None
+    code = old_code if old_code and str(old_code) != "3100" else f"31{int(partner_id):02d}"
+    acc_name = f"رأس مال الشريك - {partner_name.strip()}"
+    exists = conn.execute("SELECT code FROM accounts WHERE code = ?", (code,)).fetchone()
+    if exists:
+        conn.execute("UPDATE accounts SET name = ?, acc_type = 'حقوق ملكية', bal_type = 'دائن' WHERE code = ?", (acc_name, code))
+    else:
+        conn.execute(
+            "INSERT INTO accounts (code, name, acc_type, bal_type, opening_bal) VALUES (?, ?, 'حقوق ملكية', 'دائن', 0.0)",
+            (code, acc_name),
+        )
+    conn.execute("UPDATE partners SET capital_acc_code = ? WHERE id = ?", (code, int(partner_id)))
+    return code
+
+
+def sync_partner_capital_journal(conn: sqlite3.Connection, partner_id: int, debit_acc_code: str, username: str) -> None:
+    p = conn.execute("SELECT * FROM partners WHERE id = ?", (int(partner_id),)).fetchone()
+    if not p:
+        return
+    cap = float(p["capital"] or 0.0)
+    cap_acc = ensure_partner_account(conn, int(partner_id), str(p["name"]))
+    existing = conn.execute("SELECT id, debit_code FROM journal_entries WHERE source_partner_id = ?", (int(partner_id),)).fetchone()
+    jv_no = f"قيد-شريك-{int(partner_id):03d}"
+    desc = f"إثبات رأس مال الشريك: {p['name']}"
+
+    if cap > 0:
+        if existing:
+            dr_code = debit_acc_code or existing["debit_code"] or "1102"
+            conn.execute(
+                """UPDATE journal_entries
+                   SET jv_no=?, debit_code=?, credit_code=?, amount=?, description=?, status='Posted'
+                   WHERE id=?""",
+                (jv_no, dr_code, cap_acc, cap, desc, int(existing["id"])),
+            )
+        else:
+            conn.execute(
+                """INSERT INTO journal_entries
+                   (jv_no, j_date, debit_code, credit_code, amount, description, source_type, source_partner_id, status, created_by)
+                   VALUES (?,?,?,?,?,?,'partner_capital',?,'Posted',?)""",
+                (jv_no, date.today().isoformat(), debit_acc_code or "1102", cap_acc, cap, desc, int(partner_id), username),
+            )
+    else:
+        conn.execute("DELETE FROM journal_entries WHERE source_partner_id = ?", (int(partner_id),))
+
+
+def sync_all_partners_capital(conn: sqlite3.Connection, default_debit_acc: str = "1102", username: str = "system", force_update: bool = False) -> int:
+    partners = conn.execute("SELECT id, capital FROM partners ORDER BY id").fetchall()
+    synced = 0
+    for p in partners:
+        pid = int(p["id"])
+        cap = float(p["capital"] or 0.0)
+        has_jv = conn.execute("SELECT id FROM journal_entries WHERE source_partner_id = ?", (pid,)).fetchone() is not None
+        if cap > 0 and (force_update or not has_jv):
+            sync_partner_capital_journal(conn, pid, default_debit_acc, username)
+            synced += 1
+    return synced
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     cur = conn.cursor()
     cur.executescript(
@@ -271,52 +331,10 @@ def init_db(conn: sqlite3.Connection) -> None:
                 row,
             )
 
-    conn.commit()
-
-
-def ensure_partner_account(conn: sqlite3.Connection, partner_id: int, partner_name: str) -> str:
-    row = conn.execute("SELECT capital_acc_code FROM partners WHERE id = ?", (int(partner_id),)).fetchone()
-    code = row["capital_acc_code"] if row and row["capital_acc_code"] and row["capital_acc_code"] != "3100" else f"31{int(partner_id):02d}"
-    acc_name = f"رأس مال الشريك - {partner_name.strip()}"
-    exists = conn.execute("SELECT code FROM accounts WHERE code = ?", (code,)).fetchone()
-    if exists:
-        conn.execute("UPDATE accounts SET name = ? WHERE code = ?", (acc_name, code))
+    if sync_all_partners_capital(conn, default_debit_acc="1102", username="system", force_update=False) > 0:
+        conn.commit()
     else:
-        conn.execute(
-            "INSERT INTO accounts (code, name, acc_type, bal_type, opening_bal) VALUES (?, ?, 'حقوق ملكية', 'دائن', 0.0)",
-            (code, acc_name),
-        )
-    conn.execute("UPDATE partners SET capital_acc_code = ? WHERE id = ?", (code, int(partner_id)))
-    return code
-
-
-def sync_partner_capital_journal(conn: sqlite3.Connection, partner_id: int, debit_acc_code: str, username: str) -> None:
-    p = conn.execute("SELECT * FROM partners WHERE id = ?", (int(partner_id),)).fetchone()
-    if not p:
-        return
-    cap = float(p["capital"] or 0.0)
-    cap_acc = ensure_partner_account(conn, int(partner_id), str(p["name"]))
-    existing = conn.execute("SELECT id FROM journal_entries WHERE source_partner_id = ?", (int(partner_id),)).fetchone()
-    jv_no = f"قيد-شريك-{int(partner_id):03d}"
-    desc = f"إثبات رأس مال الشريك: {p['name']}"
-
-    if cap > 0:
-        if existing:
-            conn.execute(
-                """UPDATE journal_entries
-                   SET jv_no=?, debit_code=?, credit_code=?, amount=?, description=?, status='Posted'
-                   WHERE id=?""",
-                (jv_no, debit_acc_code, cap_acc, cap, desc, int(existing["id"])),
-            )
-        else:
-            conn.execute(
-                """INSERT INTO journal_entries
-                   (jv_no, j_date, debit_code, credit_code, amount, description, source_type, source_partner_id, status, created_by)
-                   VALUES (?,?,?,?,?,?,'partner_capital',?,'Posted',?)""",
-                (jv_no, date.today().isoformat(), debit_acc_code, cap_acc, cap, desc, int(partner_id), username),
-            )
-    else:
-        conn.execute("DELETE FROM journal_entries WHERE source_partner_id = ?", (int(partner_id),))
+        conn.commit()
 
 
 def sync_voucher_journal(conn: sqlite3.Connection, voucher_id: int, username: str) -> None:
@@ -393,8 +411,6 @@ def build_trial_balance(conn: sqlite3.Connection, bals: dict[str, float]) -> pd.
             (code,),
         ).fetchone()[0]
         close_bal = float(bals.get(code, 0.0))
-        close_dr = close_bal if (a["bal_type"] == "مدين" and close_bal >= 0) or (a["bal_type"] == "دائن" and close_bal < 0) else 0.0
-        close_cr = abs(close_bal) if close_bal < 0 else (close_bal if a["bal_type"] == "دائن" else 0.0)
         if a["bal_type"] == "مدين":
             close_dr = max(0.0, close_bal)
             close_cr = max(0.0, -close_bal)
@@ -434,10 +450,7 @@ def build_ledger(conn: sqlite3.Connection, code: str, bal_type: str, opening_bal
     for j in jvs:
         dr = float(j["amount"]) if j["debit_code"] == code else 0.0
         cr = float(j["amount"]) if j["credit_code"] == code else 0.0
-        if bal_type == "مدين":
-            running += dr - cr
-        else:
-            running += cr - dr
+        running += (dr - cr) if bal_type == "مدين" else (cr - dr)
         rows.append({
             "التاريخ": j["j_date"],
             "رقم القيد": j["jv_no"],
@@ -1205,6 +1218,20 @@ elif nav == "reports":
 elif nav == "partners":
     df_pt = pd.read_sql_query("SELECT * FROM partners ORDER BY id", conn)
     total_share = float(df_pt["share_pct"].sum()) if not df_pt.empty else 0.0
+    total_capital = float(df_pt["capital"].sum()) if not df_pt.empty else 0.0
+
+    accs_cash = conn.execute("SELECT code, name FROM accounts WHERE code IN ('1101','1102','1103') ORDER BY code").fetchall()
+    cash_opts = {f"{a['code']} - {a['name']}": a["code"] for a in accs_cash}
+
+    col_sync1, col_sync2, col_sync3 = st.columns([2, 2, 1])
+    sync_dr = cash_opts[col_sync1.selectbox("حساب إيداع/مزامنة رأس المال", list(cash_opts.keys()), index=1, key="sync_cap_dr")]
+    col_sync2.metric("إجمالي رؤوس أموال الشركاء", f"{total_capital:,.2f} {CURRENCY}")
+    if col_sync3.button("🔄 مزامنة وترحيل رؤوس الأموال", use_container_width=True):
+        cnt = sync_all_partners_capital(conn, debit_acc_code=sync_dr, username=user["username"], force_update=True)
+        conn.commit()
+        st.success(f"تمت مزامنة وترحيل {cnt} قيد رأس مال.")
+        st.rerun()
+
     st.subheader("الشركاء والنسب")
     df_pt_view = df_pt.rename(columns={
         "id": "م", "name": "اسم الشريك", "phone": "الجوال", "share_pct": "النسبة %",
@@ -1213,9 +1240,6 @@ elif nav == "partners":
     render_table_ar(df_pt_view, "لا يوجد شركاء مسجلون")
     if not df_pt.empty and abs(total_share - 100.0) > 0.01:
         st.warning(f"مجموع نسب الشركاء الحالي {total_share:.2f}% (يفضل أن يساوي 100%).")
-
-    accs_cash = conn.execute("SELECT code, name FROM accounts WHERE code IN ('1101','1102','1103') ORDER BY code").fetchall()
-    cash_opts = {f"{a['code']} - {a['name']}": a["code"] for a in accs_cash}
 
     pt_add, pt_edit, pt_del = st.tabs(["➕ إضافة شريك", "✏️ تعديل شريك", "🗑️ حذف شريك"])
     with pt_add:
@@ -1249,7 +1273,7 @@ elif nav == "partners":
                 pshare = c3.number_input("النسبة %", min_value=0.0, max_value=100.0, value=float(prow["share_pct"]), step=0.01)
                 pcap = c4.number_input("رأس المال", min_value=0.0, value=float(prow["capital"]), step=1000.0)
                 pwith = c5.number_input("المسحوبات", min_value=0.0, value=float(prow["withdrawn"]), step=500.0)
-                cash_dr = cash_opts[c6.selectbox("حساب إيداع رأس المال", list(cash_opts.keys()))]
+                cash_dr = cash_opts[c6.selectbox("حساب إيداع رأس المال", list(cash_opts.keys()), index=1)]
                 if st.form_submit_button("تحديث بيانات الشريك") and pname.strip():
                     conn.execute(
                         "UPDATE partners SET name=?, phone=?, share_pct=?, capital=?, withdrawn=? WHERE id=?",
@@ -1321,6 +1345,7 @@ elif nav == "partners":
         st.download_button("⬇️ تصدير تقرير الشركاء (CSV)", df_dist.to_csv(index=False).encode("utf-8-sig"), "تقرير_الشركاء.csv", "text/csv")
 
     print_body = (
+        f"<p><strong>إجمالي رؤوس أموال الشركاء: {total_capital:,.2f} {CURRENCY}</strong></p>"
         "<h4>الشركاء ورؤوس الأموال</h4>" + df_to_html_table(df_pt_view)
         + "<h4>أرباح العملاء</h4>" + df_to_html_table(df_cp)
         + "<h4>توزيع الأرباح على الشركاء</h4>" + df_to_html_table(df_dist)
