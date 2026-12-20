@@ -16,7 +16,7 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-DB_PATH = os.environ.get("SADAD_DB_PATH", "sadad_guarantee_v2.db")
+DB_PATH = os.environ.get("SADAD_DB_PATH", "/tmp/sadad_guarantee_fresh.db")
 CURRENCY = "ر.س"
 
 BANKS_SEED = [
@@ -66,14 +66,14 @@ def verify_pw(pw: str, stored: str) -> bool:
 
 
 @st.cache_resource
-def get_conn() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+def get_conn(db_path: str) -> sqlite3.Connection:
+    os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
+    conn = sqlite3.connect(db_path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     return conn
 
 
-def init_db() -> None:
-    conn = get_conn()
+def init_db(conn: sqlite3.Connection) -> None:
     cur = conn.cursor()
     cur.executescript(
         """
@@ -188,27 +188,27 @@ def init_db() -> None:
             customer_name TEXT NOT NULL,
             sector TEXT NOT NULL,
             simah TEXT NOT NULL,
-            salary REAL NOT NULL,
-            obligations REAL NOT NULL,
-            dbr_pct REAL NOT NULL,
-            dbr_cap_pct REAL NOT NULL,
-            available_installment REAL NOT NULL,
+            salary REAL NOT NULL DEFAULT 0.0,
+            obligations REAL NOT NULL DEFAULT 0.0,
+            dbr_pct REAL NOT NULL DEFAULT 0.0,
+            dbr_cap_pct REAL NOT NULL DEFAULT 45.0,
+            available_installment REAL NOT NULL DEFAULT 0.0,
             provider_kind TEXT NOT NULL,
             provider_name TEXT NOT NULL,
             product TEXT NOT NULL,
-            requested_amount REAL NOT NULL,
-            max_eligible_amount REAL NOT NULL,
-            estimated_amount REAL NOT NULL,
-            months INTEGER NOT NULL,
-            apr REAL NOT NULL,
-            monthly_installment REAL NOT NULL,
-            admin_fee REAL NOT NULL,
-            total_profit REAL NOT NULL,
-            total_repayment REAL NOT NULL,
-            net_received REAL NOT NULL,
-            eligible INTEGER NOT NULL,
-            status_text TEXT NOT NULL,
-            reason TEXT NOT NULL
+            requested_amount REAL NOT NULL DEFAULT 0.0,
+            max_eligible_amount REAL NOT NULL DEFAULT 0.0,
+            estimated_amount REAL NOT NULL DEFAULT 0.0,
+            months INTEGER NOT NULL DEFAULT 48,
+            apr REAL NOT NULL DEFAULT 0.0,
+            monthly_installment REAL NOT NULL DEFAULT 0.0,
+            admin_fee REAL NOT NULL DEFAULT 0.0,
+            total_profit REAL NOT NULL DEFAULT 0.0,
+            total_repayment REAL NOT NULL DEFAULT 0.0,
+            net_received REAL NOT NULL DEFAULT 0.0,
+            eligible INTEGER NOT NULL DEFAULT 0,
+            status_text TEXT NOT NULL DEFAULT 'غير مؤهل',
+            reason TEXT NOT NULL DEFAULT ''
         );
         """
     )
@@ -268,8 +268,7 @@ def init_db() -> None:
     conn.commit()
 
 
-def compute_balances() -> dict[str, float]:
-    conn = get_conn()
+def compute_balances(conn: sqlite3.Connection) -> dict[str, float]:
     bals = {r["code"]: float(r["opening_bal"]) for r in conn.execute("SELECT code, opening_bal FROM accounts")}
     btype = {r["code"]: r["bal_type"] for r in conn.execute("SELECT code, bal_type FROM accounts")}
 
@@ -370,21 +369,33 @@ def apply_style() -> None:
     )
 
 
-init_db()
+conn = get_conn(DB_PATH)
+init_db(conn)
 apply_style()
-conn = get_conn()
 org = conn.execute("SELECT * FROM org_settings WHERE id = 1").fetchone()
 
 qp_token = st.query_params.get("report_token", "")
 if qp_token and hmac.compare_digest(str(qp_token), org["mgmt_report_token"]):
-    bals = compute_balances()
+    bals = compute_balances(conn)
     st.markdown(f'<div class="hdr"><h3 style="margin:0;">{html.escape(org["name"])} — تقارير الإدارة (قراءة فقط)</h3></div>', unsafe_allow_html=True)
     c1, c2, c3 = st.columns(3)
     c1.metric("الصندوق (1101)", f"{bals.get('1101', 0):,.2f} {CURRENCY}")
     c2.metric("البنك (1102)", f"{bals.get('1102', 0):,.2f} {CURRENCY}")
     c3.metric("الشبكة (1103)", f"{bals.get('1103', 0):,.2f} {CURRENCY}")
-    st.dataframe(pd.read_sql_query("SELECT created_at, customer_name, provider_kind, provider_name, status_text, estimated_amount, monthly_installment, dbr_pct FROM assessments ORDER BY id DESC", conn), use_container_width=True)
-    st.dataframe(pd.read_sql_query("SELECT customer_name, tx_ref, realized_date, profit_amount, collected_amount, (profit_amount - collected_amount) AS remaining FROM customer_profits ORDER BY id DESC", conn), use_container_width=True)
+    st.dataframe(
+        pd.read_sql_query(
+            "SELECT created_at, customer_name, provider_kind, provider_name, status_text, estimated_amount, monthly_installment, dbr_pct FROM assessments ORDER BY id DESC",
+            conn,
+        ),
+        use_container_width=True,
+    )
+    st.dataframe(
+        pd.read_sql_query(
+            "SELECT customer_name, tx_ref, realized_date, profit_amount, collected_amount, (profit_amount - collected_amount) AS remaining FROM customer_profits ORDER BY id DESC",
+            conn,
+        ),
+        use_container_width=True,
+    )
     st.stop()
 
 st.session_state.setdefault("user", None)
@@ -425,7 +436,7 @@ with st.sidebar:
         st.session_state.user = None
         st.rerun()
 
-bals = compute_balances()
+bals = compute_balances(conn)
 st.markdown(f'<div class="hdr"><h3 style="margin:0;">{html.escape(dict(NAV)[nav])}</h3></div>', unsafe_allow_html=True)
 
 if nav == "dashboard":
@@ -437,7 +448,10 @@ if nav == "dashboard":
     c3.metric("الشبكة (1103)", f"{bals.get('1103', 0):,.2f} {CURRENCY}")
     c4.metric("صافي الربح", f"{rev - exp:,.2f} {CURRENCY}")
     st.subheader("آخر كشوف الأهلية")
-    df_a = pd.read_sql_query("SELECT id, created_at, customer_name, provider_kind, provider_name, status_text, estimated_amount, monthly_installment FROM assessments ORDER BY id DESC LIMIT 15", conn)
+    df_a = pd.read_sql_query(
+        "SELECT id, created_at, customer_name, provider_kind, provider_name, status_text, estimated_amount, monthly_installment FROM assessments ORDER BY id DESC LIMIT 15",
+        conn,
+    )
     st.dataframe(df_a, use_container_width=True)
 
 elif nav == "customers":
@@ -457,9 +471,15 @@ elif nav == "customers":
             obl = c7.number_input("التزامات أخرى", min_value=0.0, step=200.0)
             debt = c8.number_input("إجمالي الدين", min_value=0.0, step=1000.0)
             if st.form_submit_button("حفظ العميل") and name.strip():
-                conn.execute("INSERT INTO customers (code, name, phone, sector, salary, installments, obligations, total_debt) VALUES (?,?,?,?,?,?,?,?)", (code.strip(), name.strip(), phone.strip(), sector, sal, inst, obl, debt))
-                conn.commit()
-                st.rerun()
+                try:
+                    conn.execute(
+                        "INSERT INTO customers (code, name, phone, sector, salary, installments, obligations, total_debt) VALUES (?,?,?,?,?,?,?,?)",
+                        (code.strip(), name.strip(), phone.strip(), sector, sal, inst, obl, debt),
+                    )
+                    conn.commit()
+                    st.rerun()
+                except sqlite3.IntegrityError as e:
+                    st.error(f"تعذر حفظ العميل: {e}")
     with t2:
         if not df_c.empty:
             cid = st.selectbox("اختر عميلاً", df_c["id"].tolist(), format_func=lambda i: df_c.loc[df_c["id"] == i, "name"].iloc[0], key="c_edit_sel")
@@ -517,20 +537,23 @@ elif nav == "eligibility":
                 reports = []
                 for p in chosen:
                     r = calc_eligibility(cname.strip() or "عميل", sector, simah, salary, obl, req_amt, months, p)
-                    conn.execute(
-                        """INSERT INTO assessments (created_at, customer_name, sector, simah, salary, obligations, dbr_pct, dbr_cap_pct,
-                           available_installment, provider_kind, provider_name, product, requested_amount, max_eligible_amount, estimated_amount,
-                           months, apr, monthly_installment, admin_fee, total_profit, total_repayment, net_received, eligible, status_text, reason)
-                           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                        (
-                            r["created_at"], r["customer_name"], r["sector"], r["simah"], r["salary"], r["obligations"],
-                            r["dbr_pct"], r["dbr_cap_pct"], r["available_installment"], r["provider_kind"], r["provider_name"],
-                            r["product"], r["requested_amount"], r["max_eligible_amount"], r["estimated_amount"], r["months"],
-                            r["apr"], r["monthly_installment"], r["admin_fee"], r["total_profit"], r["total_repayment"],
-                            r["net_received"], r["eligible"], r["status_text"], r["reason"],
-                        ),
-                    )
-                    reports.append(r)
+                    try:
+                        conn.execute(
+                            """INSERT INTO assessments (created_at, customer_name, sector, simah, salary, obligations, dbr_pct, dbr_cap_pct,
+                               available_installment, provider_kind, provider_name, product, requested_amount, max_eligible_amount, estimated_amount,
+                               months, apr, monthly_installment, admin_fee, total_profit, total_repayment, net_received, eligible, status_text, reason)
+                               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                            (
+                                r["created_at"], r["customer_name"], r["sector"], r["simah"], r["salary"], r["obligations"],
+                                r["dbr_pct"], r["dbr_cap_pct"], r["available_installment"], r["provider_kind"], r["provider_name"],
+                                r["product"], r["requested_amount"], r["max_eligible_amount"], r["estimated_amount"], r["months"],
+                                r["apr"], r["monthly_installment"], r["admin_fee"], r["total_profit"], r["total_repayment"],
+                                r["net_received"], r["eligible"], r["status_text"], r["reason"],
+                            ),
+                        )
+                        reports.append(r)
+                    except sqlite3.IntegrityError as e:
+                        st.error(f"تعذر حفظ كشف الأهلية لـ {p['name']}: {e}")
                 conn.commit()
                 st.session_state["last_reports"] = reports
 
@@ -545,7 +568,13 @@ elif nav == "eligibility":
         )
 
     st.subheader("سجل كشوف الأهلية")
-    st.dataframe(pd.read_sql_query("SELECT id, created_at, customer_name, provider_kind, provider_name, status_text, estimated_amount, monthly_installment, dbr_pct FROM assessments ORDER BY id DESC", conn), use_container_width=True)
+    st.dataframe(
+        pd.read_sql_query(
+            "SELECT id, created_at, customer_name, provider_kind, provider_name, status_text, estimated_amount, monthly_installment, dbr_pct FROM assessments ORDER BY id DESC",
+            conn,
+        ),
+        use_container_width=True,
+    )
 
 elif nav == "providers":
     df_p = pd.read_sql_query("SELECT id, kind, name, product, gov_dbr, priv_dbr, min_salary, apr, max_months, active FROM providers ORDER BY kind, name", conn)
@@ -557,9 +586,12 @@ elif nav == "providers":
         prod = c3.text_input("المنتج", value="التمويل الشخصي")
         apr = c4.number_input("APR %", value=5.0)
         if st.form_submit_button("إضافة جهة") and name.strip():
-            conn.execute("INSERT INTO providers (kind, name, product, apr, active) VALUES (?,?,?,?,1)", (kind, name.strip(), prod.strip(), apr))
-            conn.commit()
-            st.rerun()
+            try:
+                conn.execute("INSERT INTO providers (kind, name, product, apr, active) VALUES (?,?,?,?,1)", (kind, name.strip(), prod.strip(), apr))
+                conn.commit()
+                st.rerun()
+            except sqlite3.IntegrityError as e:
+                st.error(f"تعذر إضافة الجهة: {e}")
 
 elif nav == "vouchers":
     t_add, t_rev = st.tabs(["➕ إضافة سند (قبض / صرف)", "📋 قائمة السندات والمراجعة"])
@@ -579,14 +611,24 @@ elif nav == "vouchers":
             desc = st.text_input("البيان")
             status = st.selectbox("الحالة", ["Draft", "Posted"])
             if st.form_submit_button("حفظ السند") and amt > 0 and party.strip():
-                conn.execute("INSERT INTO vouchers (voucher_no, kind, v_date, party, amount, method, acc_code, offset_code, description, status, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)", (v_no.strip(), kind, date.today().isoformat(), party.strip(), amt, method, acc_c, off_c, desc.strip(), status, user["username"]))
-                conn.commit()
-                st.rerun()
+                try:
+                    conn.execute(
+                        "INSERT INTO vouchers (voucher_no, kind, v_date, party, amount, method, acc_code, offset_code, description, status, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                        (v_no.strip(), kind, date.today().isoformat(), party.strip(), amt, method, acc_c, off_c, desc.strip(), status, user["username"]),
+                    )
+                    conn.commit()
+                    st.rerun()
+                except sqlite3.IntegrityError as e:
+                    st.error(f"تعذر حفظ السند: {e}")
     with t_rev:
         df_v = pd.read_sql_query("SELECT * FROM vouchers ORDER BY id DESC", conn)
         st.dataframe(df_v, use_container_width=True)
         if not df_v.empty:
-            vid = st.selectbox("اختر سنداً للمراجعة", df_v["id"].tolist(), format_func=lambda i: f"{df_v.loc[df_v['id']==i,'voucher_no'].iloc[0]} ({df_v.loc[df_v['id']==i,'status'].iloc[0]})")
+            vid = st.selectbox(
+                "اختر سنداً للمراجعة",
+                df_v["id"].tolist(),
+                format_func=lambda i: f"{df_v.loc[df_v['id']==i,'voucher_no'].iloc[0]} ({df_v.loc[df_v['id']==i,'status'].iloc[0]})",
+            )
             c1, c2, c3 = st.columns(3)
             if c1.button("ترحيل السند"):
                 conn.execute("UPDATE vouchers SET status='Posted' WHERE id=?", (int(vid),))
@@ -606,7 +648,11 @@ elif nav == "treasury":
     for tab, code, title in [(tb1, "1101", "الصندوق الرئيسي"), (tb2, "1102", "البنك الرئيسي"), (tb3, "1103", "الشبكة / POS")]:
         with tab:
             st.metric(title, f"{bals.get(code, 0):,.2f} {CURRENCY}")
-            df_t = pd.read_sql_query("SELECT voucher_no, kind, v_date, party, amount, method, status, description FROM vouchers WHERE acc_code=? ORDER BY id DESC", conn, params=(code,))
+            df_t = pd.read_sql_query(
+                "SELECT voucher_no, kind, v_date, party, amount, method, status, description FROM vouchers WHERE acc_code=? ORDER BY id DESC",
+                conn,
+                params=(code,),
+            )
             st.dataframe(df_t, use_container_width=True)
 
 elif nav == "journals":
@@ -622,9 +668,15 @@ elif nav == "journals":
         amt = c4.number_input("المبلغ", min_value=0.0, step=100.0)
         desc = st.text_input("البيان")
         if st.form_submit_button("ترحيل قيد") and amt > 0:
-            conn.execute("INSERT INTO journal_entries (jv_no, j_date, debit_code, credit_code, amount, description, status, created_by) VALUES (?,?,?,?,?,?,'Posted',?)", (jv_no.strip(), date.today().isoformat(), dr, cr, amt, desc.strip(), user["username"]))
-            conn.commit()
-            st.rerun()
+            try:
+                conn.execute(
+                    "INSERT INTO journal_entries (jv_no, j_date, debit_code, credit_code, amount, description, status, created_by) VALUES (?,?,?,?,?,?,'Posted',?)",
+                    (jv_no.strip(), date.today().isoformat(), dr, cr, amt, desc.strip(), user["username"]),
+                )
+                conn.commit()
+                st.rerun()
+            except sqlite3.IntegrityError as e:
+                st.error(f"تعذر ترحيل القيد: {e}")
 
 elif nav == "accounts":
     df_a = pd.read_sql_query("SELECT * FROM accounts ORDER BY code", conn)
@@ -649,12 +701,18 @@ elif nav == "partners":
         notes = st.text_input("ملاحظات")
         if st.form_submit_button("حفظ ربح العميل") and p_amt > 0:
             ccode, cname = cmap.get(cpick, ("CL-001", cpick))
-            conn.execute("INSERT INTO customer_profits (customer_code, customer_name, tx_ref, realized_date, profit_amount, collected_amount, notes, created_by) VALUES (?,?,?,?,?,?,?,?)", (ccode, cname, tx_ref.strip(), date.today().isoformat(), p_amt, c_amt, notes.strip(), user["username"]))
+            conn.execute(
+                "INSERT INTO customer_profits (customer_code, customer_name, tx_ref, realized_date, profit_amount, collected_amount, notes, created_by) VALUES (?,?,?,?,?,?,?,?)",
+                (ccode, cname, tx_ref.strip(), date.today().isoformat(), p_amt, c_amt, notes.strip(), user["username"]),
+            )
             conn.commit()
             st.rerun()
 
     st.subheader("تقرير أرباح العملاء وتوزيع الشركاء")
-    df_cp = pd.read_sql_query("SELECT id, customer_code, customer_name, tx_ref, realized_date, profit_amount, collected_amount, (profit_amount - collected_amount) AS remaining_profit, notes FROM customer_profits ORDER BY id DESC", conn)
+    df_cp = pd.read_sql_query(
+        "SELECT id, customer_code, customer_name, tx_ref, realized_date, profit_amount, collected_amount, (profit_amount - collected_amount) AS remaining_profit, notes FROM customer_profits ORDER BY id DESC",
+        conn,
+    )
     st.dataframe(df_cp, use_container_width=True)
     if not df_cp.empty and not df_pt.empty:
         rows = []
