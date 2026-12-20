@@ -773,13 +773,24 @@ if nav == "dashboard":
 
 elif nav == "customers":
     df_c = pd.read_sql_query("SELECT * FROM customers ORDER BY id DESC", conn)
+    df_pt_c = pd.read_sql_query("SELECT * FROM partners ORDER BY id", conn)
+    df_cp_c = pd.read_sql_query("SELECT * FROM customer_profits ORDER BY id DESC", conn)
+
     df_c_view = df_c.rename(columns={
         "id": "م", "code": "الرمز", "name": "الاسم", "phone": "الجوال", "sector": "القطاع",
         "salary": "الراتب", "installments": "الأقساط", "obligations": "التزامات أخرى",
         "simah": "سمة", "total_debt": "إجمالي الدين", "paid_amount": "المدفوع", "notes": "ملاحظات",
     })
     render_table_ar(df_c_view, "لا يوجد عملاء مسجلون")
-    t1, t2, t3 = st.tabs(["➕ إضافة عميل", "✏️ تعديل عميل", "🗑️ حذف عميل"])
+
+    t1, t2, t3, t4, t5 = st.tabs([
+        "➕ إضافة عميل",
+        "✏️ تعديل عميل",
+        "🗑️ حذف عميل",
+        "💰 تسجيل دفعة وربح",
+        "📊 تقرير الربح من المدفوع للشركاء",
+    ])
+
     with t1:
         with st.form("c_add", clear_on_submit=True):
             c1, c2, c3, c4 = st.columns(4)
@@ -787,46 +798,191 @@ elif nav == "customers":
             name = c2.text_input("الاسم")
             phone = c3.text_input("الجوال")
             sector = c4.selectbox("القطاع", ["حكومي", "خاص", "متقاعد"])
-            c5, c6, c7, c8 = st.columns(4)
+            c5, c6, c7, c8, c9 = st.columns(5)
             sal = c5.number_input("الراتب", min_value=0.0, step=500.0)
             inst = c6.number_input("الأقساط", min_value=0.0, step=200.0)
             obl = c7.number_input("التزامات أخرى", min_value=0.0, step=200.0)
             debt = c8.number_input("إجمالي الدين", min_value=0.0, step=1000.0)
+            paid = c9.number_input("المدفوع", min_value=0.0, step=500.0)
+            c10, c11 = st.columns([1, 3])
+            simah = c10.selectbox("سمة", ["منتظم", "متأخر بسيط", "متعثر"])
+            notes = c11.text_input("ملاحظات")
             if st.form_submit_button("حفظ العميل") and name.strip():
                 try:
                     conn.execute(
-                        "INSERT INTO customers (code, name, phone, sector, salary, installments, obligations, total_debt) VALUES (?,?,?,?,?,?,?,?)",
-                        (code.strip(), name.strip(), phone.strip(), sector, sal, inst, obl, debt),
+                        "INSERT INTO customers (code, name, phone, sector, salary, installments, obligations, simah, total_debt, paid_amount, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                        (code.strip(), name.strip(), phone.strip(), sector, sal, inst, obl, simah, debt, paid, notes.strip()),
                     )
                     conn.commit()
                     st.rerun()
                 except sqlite3.IntegrityError as e:
                     conn.rollback()
                     st.error(f"تعذر حفظ العميل: {e}")
+
     with t2:
         if df_c.empty:
             st.info("لا يوجد عملاء مسجلون.")
         else:
-            cid = st.selectbox("اختر عميلاً", df_c["id"].tolist(), format_func=lambda i: df_c.loc[df_c["id"] == i, "name"].iloc[0], key="c_edit_sel")
+            cid = st.selectbox(
+                "اختر عميلاً للتعديل",
+                df_c["id"].tolist(),
+                format_func=lambda i: f"{df_c.loc[df_c['id'] == i, 'code'].iloc[0]} — {df_c.loc[df_c['id'] == i, 'name'].iloc[0]}",
+                key="c_edit_sel",
+            )
             row = df_c[df_c["id"] == cid].iloc[0]
+            sectors = ["حكومي", "خاص", "متقاعد"]
+            simahs = ["منتظم", "متأخر بسيط", "متعثر"]
             with st.form("c_upd"):
-                c1, c2, c3 = st.columns(3)
-                name = c1.text_input("الاسم", value=row["name"])
-                sal = c2.number_input("الراتب", value=float(row["salary"]), step=500.0)
-                debt = c3.number_input("إجمالي الدين", value=float(row["total_debt"]), step=1000.0)
-                if st.form_submit_button("تحديث"):
-                    conn.execute("UPDATE customers SET name=?, salary=?, total_debt=? WHERE id=?", (name.strip(), sal, debt, int(cid)))
-                    conn.commit()
-                    st.rerun()
+                c1, c2, c3, c4 = st.columns(4)
+                code_e = c1.text_input("الرمز", value=str(row["code"]))
+                name_e = c2.text_input("الاسم", value=str(row["name"]))
+                phone_e = c3.text_input("الجوال", value=str(row["phone"]))
+                sector_e = c4.selectbox("القطاع", sectors, index=sectors.index(str(row["sector"])) if str(row["sector"]) in sectors else 0)
+                c5, c6, c7, c8, c9 = st.columns(5)
+                sal_e = c5.number_input("الراتب", min_value=0.0, value=float(row["salary"]), step=500.0)
+                inst_e = c6.number_input("الأقساط", min_value=0.0, value=float(row["installments"]), step=200.0)
+                obl_e = c7.number_input("التزامات أخرى", min_value=0.0, value=float(row["obligations"]), step=200.0)
+                debt_e = c8.number_input("إجمالي الدين", min_value=0.0, value=float(row["total_debt"]), step=1000.0)
+                paid_e = c9.number_input("المدفوع", min_value=0.0, value=float(row["paid_amount"]), step=500.0)
+                c10, c11 = st.columns([1, 3])
+                simah_e = c10.selectbox("سمة", simahs, index=simahs.index(str(row["simah"])) if str(row["simah"]) in simahs else 0)
+                notes_e = c11.text_input("ملاحظات", value=str(row["notes"] or ""))
+                if st.form_submit_button("تحديث بيانات العميل") and name_e.strip():
+                    try:
+                        conn.execute(
+                            """UPDATE customers
+                               SET code=?, name=?, phone=?, sector=?, salary=?, installments=?, obligations=?, simah=?, total_debt=?, paid_amount=?, notes=?
+                               WHERE id=?""",
+                            (code_e.strip(), name_e.strip(), phone_e.strip(), sector_e, sal_e, inst_e, obl_e, simah_e, debt_e, paid_e, notes_e.strip(), int(cid)),
+                        )
+                        conn.commit()
+                        st.rerun()
+                    except sqlite3.IntegrityError as e:
+                        conn.rollback()
+                        st.error(f"تعذر تحديث العميل: {e}")
+
     with t3:
         if df_c.empty:
             st.info("لا يوجد عملاء للحذف.")
         else:
-            cid = st.selectbox("اختر عميلاً للحذف", df_c["id"].tolist(), format_func=lambda i: df_c.loc[df_c["id"] == i, "name"].iloc[0], key="c_del_sel")
-            if st.button("تأكيد الحذف"):
+            cid = st.selectbox(
+                "اختر عميلاً للحذف",
+                df_c["id"].tolist(),
+                format_func=lambda i: f"{df_c.loc[df_c['id'] == i, 'code'].iloc[0]} — {df_c.loc[df_c['id'] == i, 'name'].iloc[0]}",
+                key="c_del_sel",
+            )
+            if st.button("تأكيد حذف العميل", type="primary"):
                 conn.execute("DELETE FROM customers WHERE id=?", (int(cid),))
                 conn.commit()
                 st.rerun()
+
+    with t4:
+        if df_c.empty:
+            st.info("أضف عميلاً أولاً لتسجيل دفعة أو ربح.")
+        else:
+            cid_p = st.selectbox(
+                "اختر العميل",
+                df_c["id"].tolist(),
+                format_func=lambda i: f"{df_c.loc[df_c['id'] == i, 'code'].iloc[0]} — {df_c.loc[df_c['id'] == i, 'name'].iloc[0]} (المدفوع: {float(df_c.loc[df_c['id'] == i, 'paid_amount'].iloc[0]):,.2f})",
+                key="c_pay_sel",
+            )
+            crow = df_c[df_c["id"] == cid_p].iloc[0]
+            with st.form("c_pay_form", clear_on_submit=True):
+                c1, c2, c3, c4 = st.columns(4)
+                tx_ref = c1.text_input("رقم العملية / المرجع", value=f"دفعة-{int(cid_p):03d}-{conn.execute('SELECT COUNT(*) FROM customer_profits').fetchone()[0]+1:03d}")
+                paid_add = c2.number_input("المبلغ المدفوع الجديد", min_value=0.0, value=0.0, step=500.0)
+                profit_pct = c3.number_input("نسبة الربح من المدفوع %", min_value=0.0, max_value=100.0, value=20.0, step=1.0)
+                profit_override = c4.number_input("ربح مباشر (0 = حساب تلقائي من النسبة)", min_value=0.0, value=0.0, step=100.0)
+                notes_p = st.text_input("ملاحظات الدفعة / الربح")
+                if st.form_submit_button("💾 حفظ الدفعة وترحيل الربح للشركاء", use_container_width=True) and paid_add > 0:
+                    calc_profit = round(float(profit_override), 2) if profit_override > 0 else round(float(paid_add) * (float(profit_pct) / 100.0), 2)
+                    new_paid_total = float(crow["paid_amount"]) + float(paid_add)
+                    conn.execute("UPDATE customers SET paid_amount = ? WHERE id = ?", (new_paid_total, int(cid_p)))
+                    conn.execute(
+                        """INSERT INTO customer_profits
+                           (customer_code, customer_name, tx_ref, realized_date, profit_amount, collected_amount, notes, created_by)
+                           VALUES (?,?,?,?,?,?,?,?)""",
+                        (str(crow["code"]), str(crow["name"]), tx_ref.strip(), date.today().isoformat(), calc_profit, float(paid_add), notes_p.strip(), user["username"]),
+                    )
+                    conn.commit()
+                    st.success(f"تم تسجيل الدفعة ({paid_add:,.2f} {CURRENCY}) والربح ({calc_profit:,.2f} {CURRENCY}) وتحديث توزيع الشركاء.")
+                    st.rerun()
+
+    with t5:
+        paid_by_code = {}
+        if not df_cp_c.empty:
+            for _, cp in df_cp_c.iterrows():
+                cc = str(cp["customer_code"])
+                paid_by_code[cc] = paid_by_code.get(cc, {"collected": 0.0, "profit": 0.0})
+                paid_by_code[cc]["collected"] += float(cp["collected_amount"] or 0.0)
+                paid_by_code[cc]["profit"] += float(cp["profit_amount"] or 0.0)
+
+        cust_summary_rows = []
+        partner_dist_rows = []
+        for _, c in df_c.iterrows():
+            cc = str(c["code"])
+            c_paid_tbl = float(c["paid_amount"] or 0.0)
+            c_col = paid_by_code.get(cc, {}).get("collected", 0.0)
+            c_prof = paid_by_code.get(cc, {}).get("profit", 0.0)
+            eff_paid = max(c_paid_tbl, c_col)
+            prof_pct = (c_prof / eff_paid * 100.0) if eff_paid > 0 else 0.0
+            row_dict = {
+                "الرمز": cc,
+                "العميل": c["name"],
+                "إجمالي الدين": round(float(c["total_debt"] or 0.0), 2),
+                "المدفوع": round(eff_paid, 2),
+                "الربح من المدفوع": round(c_prof, 2),
+                "نسبة الربح %": round(prof_pct, 2),
+            }
+            if not df_pt_c.empty:
+                for _, pt in df_pt_c.iterrows():
+                    share = round(c_prof * (float(pt["share_pct"]) / 100.0), 2)
+                    row_dict[f"حصة {pt['name']} ({pt['share_pct']}%)"] = share
+                    partner_dist_rows.append({
+                        "الرمز": cc,
+                        "العميل": c["name"],
+                        "المدفوع": round(eff_paid, 2),
+                        "الربح من المدفوع": round(c_prof, 2),
+                        "الشريك": pt["name"],
+                        "النسبة %": pt["share_pct"],
+                        "حصة الربح": share,
+                    })
+            cust_summary_rows.append(row_dict)
+
+        df_cust_profit = pd.DataFrame(cust_summary_rows)
+        df_cust_partner_dist = pd.DataFrame(partner_dist_rows)
+
+        tot_paid_all = float(df_cust_profit["المدفوع"].sum()) if not df_cust_profit.empty else 0.0
+        tot_prof_all = float(df_cust_profit["الربح من المدفوع"].sum()) if not df_cust_profit.empty else 0.0
+        m1, m2, m3 = st.columns(3)
+        m1.metric("إجمالي المدفوع من العملاء", f"{tot_paid_all:,.2f} {CURRENCY}")
+        m2.metric("إجمالي الربح من المدفوع", f"{tot_prof_all:,.2f} {CURRENCY}")
+        m3.metric("عدد الشركاء", str(len(df_pt_c)))
+
+        st.markdown("**جدول الربح من المدفوع لكل عميل وموزع على الشركاء**")
+        render_table_ar(df_cust_profit, "لا توجد بيانات ربح للعملاء")
+
+        if not df_cust_profit.empty:
+            st.download_button(
+                "⬇️ تصدير تقرير الربح من المدفوع (CSV)",
+                df_cust_profit.to_csv(index=False).encode("utf-8-sig"),
+                "تقرير_الربح_من_المدفوع_للعملاء.csv",
+                "text/csv",
+            )
+
+        report_body = (
+            f"<p><strong>إجمالي المدفوع: {tot_paid_all:,.2f} {CURRENCY} | إجمالي الربح من المدفوع: {tot_prof_all:,.2f} {CURRENCY}</strong></p>"
+            "<h4>الربح من المدفوع لكل عميل وحصص الشركاء</h4>" + df_to_html_table(df_cust_profit)
+            + "<h4>تفصيل التوزيع حسب الشريك</h4>" + df_to_html_table(df_cust_partner_dist)
+        )
+        cust_profit_html = render_printable_sheet("تقرير الربح من المدفوع موزع على الشركاء", org, report_body)
+        st.download_button(
+            "🖨️ تحميل التقرير للطباعة (HTML)",
+            cust_profit_html.encode("utf-8"),
+            "تقرير_الربح_من_المدفوع_للشركاء.html",
+            "text/html",
+        )
+        components.html(cust_profit_html, height=460, scrolling=True)
 
 elif nav == "eligibility":
     banks = conn.execute("SELECT * FROM providers WHERE kind='bank' AND active=1 ORDER BY name").fetchall()
