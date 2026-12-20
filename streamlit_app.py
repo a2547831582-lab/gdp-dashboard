@@ -16,7 +16,7 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-DB_PATH = os.environ.get("SADAD_DB_PATH", "/tmp/sadad_guarantee_fresh.db")
+DB_PATH = os.environ.get("SADAD_DB_PATH", "/tmp/sadad_guarantee_zero.db")
 CURRENCY = "ر.س"
 
 BANKS_SEED = [
@@ -39,12 +39,12 @@ FINANCE_SEED = [
 ]
 
 COA_SEED = [
-    ("1101", "الصندوق الرئيسي", "أصول", "مدين", 50000.0),
-    ("1102", "البنك الرئيسي", "أصول", "مدين", 200000.0),
-    ("1103", "الشبكة / POS", "أصول", "مدين", 25000.0),
+    ("1101", "الصندوق الرئيسي", "أصول", "مدين", 0.0),
+    ("1102", "البنك الرئيسي", "أصول", "مدين", 0.0),
+    ("1103", "الشبكة / POS", "أصول", "مدين", 0.0),
     ("1201", "ذمم العملاء", "أصول", "مدين", 0.0),
     ("2101", "التزامات وجهات تمويلية", "خصوم", "دائن", 0.0),
-    ("3100", "رأس المال", "حقوق ملكية", "دائن", 275000.0),
+    ("3100", "رأس المال", "حقوق ملكية", "دائن", 0.0),
     ("4101", "إيرادات التحصيل والتسوية", "إيرادات", "دائن", 0.0),
     ("5101", "مصروفات رواتب وعمولات", "مصروفات", "مدين", 0.0),
     ("5102", "مصروفات تشغيل وإيجار", "مصروفات", "مدين", 0.0),
@@ -229,7 +229,10 @@ def init_db(conn: sqlite3.Connection) -> None:
         )
 
     if cur.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 0:
-        cur.executemany("INSERT INTO accounts (code, name, acc_type, bal_type, opening_bal) VALUES (?, ?, ?, ?, ?)", COA_SEED)
+        cur.executemany(
+            "INSERT INTO accounts (code, name, acc_type, bal_type, opening_bal) VALUES (?, ?, ?, ?, ?)",
+            COA_SEED,
+        )
 
     if cur.execute("SELECT COUNT(*) FROM providers").fetchone()[0] == 0:
         for row in BANKS_SEED:
@@ -243,28 +246,21 @@ def init_db(conn: sqlite3.Connection) -> None:
                 row,
             )
 
-    if cur.execute("SELECT COUNT(*) FROM partners").fetchone()[0] == 0:
-        cur.executemany(
-            "INSERT INTO partners (name, phone, share_pct, capital, withdrawn) VALUES (?, ?, ?, ?, ?)",
-            [
-                ("الشريك الأول", "0501111111", 40.0, 110000.0, 0.0),
-                ("الشريك الثاني", "0502222222", 30.0, 82500.0, 0.0),
-                ("الشريك الثالث", "0503333333", 30.0, 82500.0, 0.0),
-            ],
-        )
+    conn.commit()
 
-    if cur.execute("SELECT COUNT(*) FROM customers").fetchone()[0] == 0:
-        cur.execute(
-            "INSERT INTO customers (code, name, phone, sector, salary, installments, obligations, simah, total_debt, paid_amount, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            ("CL-001", "سالم فهد الدوسري", "0554443322", "حكومي", 16000.0, 2200.0, 500.0, "منتظم", 120000.0, 30000.0, "ملف تسوية نشط"),
-        )
 
-    if cur.execute("SELECT COUNT(*) FROM customer_profits").fetchone()[0] == 0:
-        cur.execute(
-            "INSERT INTO customer_profits (customer_code, customer_name, tx_ref, realized_date, profit_amount, collected_amount, notes, created_by) VALUES (?,?,?,?,?,?,?,?)",
-            ("CL-001", "سالم فهد الدوسري", "FIN-101", date.today().isoformat(), 5000.0, 3500.0, "ربح تسوية أولية", "admin"),
-        )
-
+def zero_operational_data(conn: sqlite3.Connection) -> None:
+    conn.executescript(
+        """
+        DELETE FROM customers;
+        DELETE FROM vouchers;
+        DELETE FROM journal_entries;
+        DELETE FROM customer_profits;
+        DELETE FROM assessments;
+        DELETE FROM partners;
+        UPDATE accounts SET opening_bal = 0.0;
+        """
+    )
     conn.commit()
 
 
@@ -499,7 +495,9 @@ elif nav == "customers":
                 except sqlite3.IntegrityError as e:
                     st.error(f"تعذر حفظ العميل: {e}")
     with t2:
-        if not df_c.empty:
+        if df_c.empty:
+            st.info("لا يوجد عملاء مسجلون.")
+        else:
             cid = st.selectbox("اختر عميلاً", df_c["id"].tolist(), format_func=lambda i: df_c.loc[df_c["id"] == i, "name"].iloc[0], key="c_edit_sel")
             row = df_c[df_c["id"] == cid].iloc[0]
             with st.form("c_upd"):
@@ -512,7 +510,9 @@ elif nav == "customers":
                     conn.commit()
                     st.rerun()
     with t3:
-        if not df_c.empty:
+        if df_c.empty:
+            st.info("لا يوجد عملاء للحذف.")
+        else:
             cid = st.selectbox("اختر عميلاً للحذف", df_c["id"].tolist(), format_func=lambda i: df_c.loc[df_c["id"] == i, "name"].iloc[0], key="c_del_sel")
             if st.button("تأكيد الحذف"):
                 conn.execute("DELETE FROM customers WHERE id=?", (int(cid),))
@@ -807,13 +807,13 @@ elif nav == "partners":
     cmap = {f"{c['code']} - {c['name']}": (c["code"], c["name"]) for c in custs}
     with st.form("cp_add", clear_on_submit=True):
         c1, c2, c3, c4 = st.columns(4)
-        cpick = c1.selectbox("العميل", list(cmap.keys()) if cmap else ["CL-001 - عميل"])
-        tx_ref = c2.text_input("رقم العملية", value="FIN-102")
+        cpick = c1.selectbox("العميل", list(cmap.keys()) if cmap else ["— لا يوجد عميل —"])
+        tx_ref = c2.text_input("رقم العملية", value="FIN-101")
         p_amt = c3.number_input("الربح المحقق", min_value=0.0, step=500.0)
         c_amt = c4.number_input("المبلغ المحصل", min_value=0.0, step=500.0)
         notes = st.text_input("ملاحظات")
-        if st.form_submit_button("حفظ ربح العميل") and p_amt > 0:
-            ccode, cname = cmap.get(cpick, ("CL-001", cpick))
+        if st.form_submit_button("حفظ ربح العميل") and cmap and p_amt > 0:
+            ccode, cname = cmap[cpick]
             conn.execute(
                 "INSERT INTO customer_profits (customer_code, customer_name, tx_ref, realized_date, profit_amount, collected_amount, notes, created_by) VALUES (?,?,?,?,?,?,?,?)",
                 (ccode, cname, tx_ref.strip(), date.today().isoformat(), p_amt, c_amt, notes.strip(), user["username"]),
@@ -851,4 +851,13 @@ elif nav == "settings":
     if st.button("تجديد رابط الإدارة"):
         conn.execute("UPDATE org_settings SET mgmt_report_token=? WHERE id=1", (secrets.token_urlsafe(12),))
         conn.commit()
+        st.rerun()
+
+    st.divider()
+    st.subheader("تصفير بيانات التشغيل")
+    confirm_zero = st.checkbox("أؤكد حذف جميع العملاء والسندات والقيود والأرباح والكشوف والشركاء وتصفير الأرصدة")
+    if st.button("🗑️ تصفير البرنامج بالكامل", type="primary", disabled=not confirm_zero):
+        zero_operational_data(conn)
+        st.session_state.pop("last_reports", None)
+        st.success("تم تصفير جميع بيانات التشغيل.")
         st.rerun()
