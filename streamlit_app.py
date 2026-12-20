@@ -75,7 +75,6 @@ def get_conn(db_path: str) -> sqlite3.Connection:
     os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
     conn = sqlite3.connect(db_path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON;")
     return conn
 
 
@@ -166,12 +165,8 @@ def init_db(conn: sqlite3.Connection) -> None:
             source_type TEXT NOT NULL DEFAULT 'manual',
             source_voucher_id INTEGER,
             status TEXT NOT NULL DEFAULT 'Posted',
-            created_by TEXT NOT NULL,
-            FOREIGN KEY (source_voucher_id) REFERENCES vouchers(id) ON DELETE CASCADE
+            created_by TEXT NOT NULL
         );
-
-        CREATE INDEX IF NOT EXISTS idx_vouchers_acc_status ON vouchers(acc_code, status);
-        CREATE INDEX IF NOT EXISTS idx_jv_voucher_id ON journal_entries(source_voucher_id);
 
         CREATE TABLE IF NOT EXISTS partners (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -230,6 +225,9 @@ def init_db(conn: sqlite3.Connection) -> None:
         cur.execute("ALTER TABLE journal_entries ADD COLUMN source_type TEXT NOT NULL DEFAULT 'manual'")
     if "source_voucher_id" not in cols:
         cur.execute("ALTER TABLE journal_entries ADD COLUMN source_voucher_id INTEGER")
+
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_vouchers_acc_status ON vouchers(acc_code, status)")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_jv_voucher_id ON journal_entries(source_voucher_id)")
 
     if cur.execute("SELECT COUNT(*) FROM org_settings").fetchone()[0] == 0:
         cur.execute(
