@@ -1,9 +1,12 @@
+import base64
 import hashlib
 import hmac
 import html
 import os
+import re
 import secrets
 import sqlite3
+import urllib.parse
 from datetime import date, datetime
 
 import pandas as pd
@@ -68,6 +71,39 @@ def verify_pw(pw: str, stored: str) -> bool:
     salt, digest = stored.split("$", 1)
     cand = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), salt.encode("utf-8"), 150_000).hex()
     return hmac.compare_digest(cand, digest)
+
+
+def normalize_sa_phone(phone: str) -> str:
+    digits = re.sub(r"\D+", "", str(phone or ""))
+    if not digits:
+        return ""
+    if digits.startswith("00966"):
+        digits = digits[2:]
+    elif digits.startswith("05") and len(digits) == 10:
+        digits = "966" + digits[1:]
+    elif digits.startswith("5") and len(digits) == 9:
+        digits = "966" + digits
+    return digits
+
+
+def build_whatsapp_url(phone: str, text: str) -> str:
+    clean = normalize_sa_phone(phone)
+    encoded_text = urllib.parse.quote(text, safe="")
+    if clean:
+        return f"https://wa.me/{clean}?text={encoded_text}"
+    return f"https://wa.me/?text={encoded_text}"
+
+
+def get_logo_data_uri(org_row: sqlite3.Row) -> str:
+    try:
+        b64 = (org_row["logo_base64"] or "").strip()
+    except (KeyError, IndexError):
+        b64 = ""
+    if not b64:
+        return ""
+    if b64.startswith("data:image/"):
+        return b64
+    return f"data:image/png;base64,{b64}"
 
 
 @st.cache_resource
@@ -148,7 +184,8 @@ def init_db(conn: sqlite3.Connection) -> None:
             cr_number TEXT NOT NULL,
             phone TEXT NOT NULL,
             address TEXT NOT NULL,
-            mgmt_report_token TEXT NOT NULL
+            mgmt_report_token TEXT NOT NULL,
+            logo_base64 TEXT DEFAULT ''
         );
 
         CREATE TABLE IF NOT EXISTS users (
@@ -282,6 +319,10 @@ def init_db(conn: sqlite3.Connection) -> None:
         """
     )
 
+    org_cols = {r["name"] for r in cur.execute("PRAGMA table_info(org_settings)").fetchall()}
+    if "logo_base64" not in org_cols:
+        cur.execute("ALTER TABLE org_settings ADD COLUMN logo_base64 TEXT DEFAULT ''")
+
     jv_cols = {r["name"] for r in cur.execute("PRAGMA table_info(journal_entries)").fetchall()}
     if "source_type" not in jv_cols:
         cur.execute("ALTER TABLE journal_entries ADD COLUMN source_type TEXT NOT NULL DEFAULT 'manual'")
@@ -300,7 +341,7 @@ def init_db(conn: sqlite3.Connection) -> None:
 
     if cur.execute("SELECT COUNT(*) FROM org_settings").fetchone()[0] == 0:
         cur.execute(
-            "INSERT INTO org_settings (id, name, cr_number, phone, address, mgmt_report_token) VALUES (1, ?, ?, ?, ?, ?)",
+            "INSERT INTO org_settings (id, name, cr_number, phone, address, mgmt_report_token, logo_base64) VALUES (1, ?, ?, ?, ?, ?, '')",
             ("مكتب ضمان السداد لتحصيل الديون", "1010887766", "0500000000", "الرياض", secrets.token_urlsafe(12)),
         )
 
@@ -331,10 +372,8 @@ def init_db(conn: sqlite3.Connection) -> None:
                 row,
             )
 
-    if sync_all_partners_capital(conn, default_debit_acc="1102", username="system", force_update=False) > 0:
-        conn.commit()
-    else:
-        conn.commit()
+    sync_all_partners_capital(conn, default_debit_acc="1102", username="system", force_update=False)
+    conn.commit()
 
 
 def sync_voucher_journal(conn: sqlite3.Connection, voucher_id: int, username: str) -> None:
@@ -570,6 +609,8 @@ def render_table_ar(df: pd.DataFrame, empty_msg: str = "لا توجد سجلات
 
 
 def render_printable_sheet(title: str, org_row: sqlite3.Row, body_html: str) -> str:
+    logo_uri = get_logo_data_uri(org_row)
+    logo_img = f'<img src="{html.escape(logo_uri)}" alt="شعار المنشأة" style="max-height:68px;max-width:140px;object-fit:contain;margin-left:12px;" />' if logo_uri else ""
     return f"""
     <!DOCTYPE html>
     <html lang="ar" dir="rtl">
@@ -580,6 +621,7 @@ def render_printable_sheet(title: str, org_row: sqlite3.Row, body_html: str) -> 
             body {{ font-family: 'IBM Plex Sans Arabic', sans-serif; background: #FFFFFF; color: #0F172A; margin: 0; padding: 14px; direction: rtl; }}
             .sheet {{ background: #FFFFFF; border: 2px solid #0F2942; border-radius: 8px; padding: 20px 24px; max-width: 960px; margin: auto; }}
             .top {{ display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #B68D2C; padding-bottom: 10px; margin-bottom: 16px; }}
+            .brand {{ display: flex; align-items: center; }}
             .badge {{ background: #0F2942; color: #FFFFFF; padding: 7px 18px; border-radius: 6px; font-weight: 700; }}
             table {{ width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 13px; }}
             th, td {{ border: 1px solid #CBD5E1; padding: 8px 10px; text-align: right; }}
@@ -594,9 +636,12 @@ def render_printable_sheet(title: str, org_row: sqlite3.Row, body_html: str) -> 
         <button class="pbtn" onclick="window.print()">🖨️ طباعة التقرير</button>
         <div class="sheet">
             <div class="top">
-                <div>
-                    <h2 style="margin:0;color:#0F2942;">{html.escape(org_row['name'])}</h2>
-                    <div style="font-size:12px;color:#475569;">سجل تجاري: {html.escape(org_row['cr_number'])} | هاتف: {html.escape(org_row['phone'])} | {html.escape(org_row['address'])}</div>
+                <div class="brand">
+                    {logo_img}
+                    <div>
+                        <h2 style="margin:0;color:#0F2942;">{html.escape(org_row['name'])}</h2>
+                        <div style="font-size:12px;color:#475569;">سجل تجاري: {html.escape(org_row['cr_number'])} | هاتف: {html.escape(org_row['phone'])} | {html.escape(org_row['address'])}</div>
+                    </div>
                 </div>
                 <div class="badge">{html.escape(title)}</div>
             </div>
@@ -648,6 +693,9 @@ org = conn.execute("SELECT * FROM org_settings WHERE id = 1").fetchone()
 qp_token = st.query_params.get("report_token", "")
 if qp_token and hmac.compare_digest(str(qp_token), org["mgmt_report_token"]):
     bals = compute_balances(conn)
+    logo_uri = get_logo_data_uri(org)
+    if logo_uri:
+        st.image(logo_uri, width=120)
     st.markdown(f'<div class="hdr"><h3 style="margin:0;">{html.escape(org["name"])} — تقارير الإدارة (قراءة فقط)</h3></div>', unsafe_allow_html=True)
     c1, c2, c3 = st.columns(3)
     c1.metric("الصندوق (1101)", f"{bals.get('1101', 0):,.2f} {CURRENCY}")
@@ -658,6 +706,9 @@ if qp_token and hmac.compare_digest(str(qp_token), org["mgmt_report_token"]):
 
 st.session_state.setdefault("user", None)
 if st.session_state.user is None:
+    logo_uri = get_logo_data_uri(org)
+    if logo_uri:
+        st.image(logo_uri, width=110)
     st.markdown(f'<div class="hdr"><h3 style="margin:0;">🏛️ {html.escape(org["name"])}</h3><small>قاعدة البيانات: {html.escape(DB_PATH)}</small></div>', unsafe_allow_html=True)
     st.info("الدخول: `admin` / `Admin@12345` أو `accountant` / `Accountant@12345`")
     with st.form("login"):
@@ -689,6 +740,9 @@ NAV = [
 ]
 
 with st.sidebar:
+    logo_uri = get_logo_data_uri(org)
+    if logo_uri:
+        st.image(logo_uri, width=130)
     st.markdown(f"### 🏛️ {org['name']}")
     nav = st.radio("القائمة", [k for k, _ in NAV], format_func=lambda k: dict(NAV)[k])
     if st.button("🚪 تسجيل الخروج", use_container_width=True):
@@ -1353,11 +1407,90 @@ elif nav == "partners":
     components.html(render_printable_sheet("تقرير الشركاء وتوزيع الأرباح", org, print_body), height=460, scrolling=True)
 
 elif nav == "settings":
-    st.code(f"?report_token={org['mgmt_report_token']}")
-    if st.button("تجديد رابط الإدارة"):
+    st.subheader("بيانات المنشأة والشعار")
+    logo_uri = get_logo_data_uri(org)
+    col_prev, col_form = st.columns([1, 3])
+    with col_prev:
+        if logo_uri:
+            st.image(logo_uri, caption="الشعار الحالي", width=160)
+        else:
+            st.info("لم يتم رفع شعار بعد.")
+
+    with col_form:
+        with st.form("org_settings_form"):
+            c1, c2 = st.columns(2)
+            org_name = c1.text_input("اسم المنشأة", value=str(org["name"]))
+            cr_number = c2.text_input("السجل التجاري", value=str(org["cr_number"]))
+            c3, c4 = st.columns(2)
+            org_phone = c3.text_input("رقم الجوال", value=str(org["phone"]))
+            org_address = c4.text_input("العنوان", value=str(org["address"]))
+            logo_file = st.file_uploader("رفع شعار المنشأة (PNG / JPG / WEBP)", type=["png", "jpg", "jpeg", "webp"])
+            remove_logo = st.checkbox("إزالة الشعار الحالي")
+            if st.form_submit_button("💾 حفظ بيانات المنشأة والشعار", use_container_width=True):
+                try:
+                    current_logo = org["logo_base64"] or ""
+                except (KeyError, IndexError):
+                    current_logo = ""
+                if remove_logo:
+                    new_logo = ""
+                elif logo_file is not None:
+                    raw = logo_file.getvalue()
+                    mime = logo_file.type or "image/png"
+                    new_logo = f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
+                else:
+                    new_logo = current_logo
+                conn.execute(
+                    "UPDATE org_settings SET name=?, cr_number=?, phone=?, address=?, logo_base64=? WHERE id=1",
+                    (org_name.strip(), cr_number.strip(), org_phone.strip(), org_address.strip(), new_logo),
+                )
+                conn.commit()
+                st.success("تم حفظ بيانات المنشأة والشعار بنجاح.")
+                st.rerun()
+
+    st.divider()
+    st.subheader("رابط الإدارة وإرساله عبر واتساب للشركاء")
+    default_base_url = st.session_state.get("app_base_url", "https://your-app.streamlit.app")
+    base_url = st.text_input("رابط التطبيق الأساسي (لتكوين الرابط الكامل)", value=default_base_url)
+    st.session_state["app_base_url"] = base_url.strip()
+
+    clean_base = base_url.strip().rstrip("/")
+    full_mgmt_url = f"{clean_base}/?report_token={org['mgmt_report_token']}" if clean_base else f"?report_token={org['mgmt_report_token']}"
+    st.code(full_mgmt_url)
+
+    col_tok1, col_tok2 = st.columns([1, 3])
+    if col_tok1.button("🔄 تجديد رابط الإدارة"):
         conn.execute("UPDATE org_settings SET mgmt_report_token=? WHERE id=1", (secrets.token_urlsafe(12),))
         conn.commit()
         st.rerun()
+
+    partners_rows = conn.execute("SELECT id, name, phone, share_pct, capital FROM partners ORDER BY id").fetchall()
+    if not partners_rows:
+        st.info("لا يوجد شركاء مسجلون بأرقام جوالات حالياً.")
+    else:
+        for pt in partners_rows:
+            msg = (
+                f"السلام عليكم {pt['name']}،\n"
+                f"رابط تقارير الإدارة (قراءة فقط) لـ {org['name']}:\n"
+                f"{full_mgmt_url}\n"
+                f"نسبتك: {pt['share_pct']}% | رأس المال: {float(pt['capital']):,.2f} {CURRENCY}"
+            )
+            wa_link = build_whatsapp_url(pt["phone"], msg)
+            c1, c2, c3 = st.columns([3, 2, 2])
+            c1.write(f"**{pt['name']}** — `{pt['phone'] or 'بدون رقم'}`")
+            c2.caption(f"نسبة: {pt['share_pct']}%")
+            if normalize_sa_phone(pt["phone"]):
+                c3.link_button("📲 إرسال واتساب", wa_link, use_container_width=True)
+            else:
+                c3.button("رقم غير صالح", disabled=True, key=f"wa_dis_{pt['id']}", use_container_width=True)
+
+    with st.expander("إرسال الرابط إلى رقم واتساب إضافي"):
+        extra_phone = st.text_input("رقم الجوال (مثال: 0500000000)", key="extra_wa_phone")
+        extra_msg = st.text_area(
+            "نص الرسالة",
+            value=f"رابط تقارير الإدارة (قراءة فقط) لـ {org['name']}:\n{full_mgmt_url}",
+            key="extra_wa_msg",
+        )
+        st.link_button("📲 فتح واتساب للرقم الإضافي", build_whatsapp_url(extra_phone, extra_msg), use_container_width=True)
 
     st.divider()
     st.subheader("تصفير بيانات التشغيل")
