@@ -436,6 +436,128 @@ def compute_balances(conn: sqlite3.Connection) -> dict[str, float]:
     return bals
 
 
+def build_customer_profit_reports(conn: sqlite3.Connection, fallback_profit_pct: float = 20.0) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    df_c = pd.read_sql_query("SELECT * FROM customers ORDER BY id ASC", conn)
+    df_pt = pd.read_sql_query("SELECT * FROM partners ORDER BY id ASC", conn)
+    df_cp = pd.read_sql_query("SELECT * FROM customer_profits ORDER BY id ASC", conn)
+
+    profit_by_code: dict[str, dict[str, float]] = {}
+    profit_by_name: dict[str, dict[str, float]] = {}
+    if not df_cp.empty:
+        for _, cp in df_cp.iterrows():
+            cc = str(cp["customer_code"] or "").strip()
+            cn = str(cp["customer_name"] or "").strip()
+            col = float(cp["collected_amount"] or 0.0)
+            prof = float(cp["profit_amount"] or 0.0)
+            if cc:
+                profit_by_code.setdefault(cc, {"collected": 0.0, "profit": 0.0})
+                profit_by_code[cc]["collected"] += col
+                profit_by_code[cc]["profit"] += prof
+            if cn:
+                profit_by_name.setdefault(cn, {"collected": 0.0, "profit": 0.0})
+                profit_by_name[cn]["collected"] += col
+                profit_by_name[cn]["profit"] += prof
+
+    cust_rows = []
+    partner_totals: dict[int, dict[str, object]] = {
+        int(pt["id"]): {"الشريك": pt["name"], "النسبة %": float(pt["share_pct"] or 0.0), "إجمالي الحصص": 0.0}
+        for _, pt in df_pt.iterrows()
+    } if not df_pt.empty else {}
+
+    seen_codes: set[str] = set()
+    for _, c in df_c.iterrows():
+        cc = str(c["code"] or "").strip()
+        cn = str(c["name"] or "").strip()
+        seen_codes.add(cc)
+        c_paid_tbl = float(c["paid_amount"] or 0.0)
+        rec = profit_by_code.get(cc) or profit_by_name.get(cn) or {"collected": 0.0, "profit": 0.0}
+        eff_paid = max(c_paid_tbl, float(rec["collected"]))
+        recorded_prof = float(rec["profit"])
+        if recorded_prof > 0:
+            eff_prof = recorded_prof
+            source_note = "مسجّل"
+        elif eff_paid > 0 and fallback_profit_pct > 0:
+            eff_prof = round(eff_paid * (fallback_profit_pct / 100.0), 2)
+            source_note = f"تقديري ({fallback_profit_pct:.0f}%)"
+        else:
+            eff_prof = 0.0
+            source_note = "—"
+        prof_pct = (eff_prof / eff_paid * 100.0) if eff_paid > 0 else 0.0
+
+        row_dict = {
+            "الرمز": cc,
+            "العميل": cn,
+            "إجمالي الدين": round(float(c["total_debt"] or 0.0), 2),
+            "المدفوع": round(eff_paid, 2),
+            "الربح من المدفوع": round(eff_prof, 2),
+            "نسبة الربح %": round(prof_pct, 2),
+            "نوع الربح": source_note,
+        }
+        for _, pt in df_pt.iterrows():
+            pid = int(pt["id"])
+            pct = float(pt["share_pct"] or 0.0)
+            share = round(eff_prof * (pct / 100.0), 2)
+            row_dict[f"حصة {pt['name']} ({pct}%)"] = share
+            partner_totals[pid]["إجمالي الحصص"] = round(float(partner_totals[pid]["إجمالي الحصص"]) + share, 2)
+        cust_rows.append(row_dict)
+
+    # إضافة أي أرباح مسجلة لعملاء غير موجودين في جدول customers (مثل كشوف الأهلية)
+    if not df_cp.empty:
+        extra_groups: dict[str, dict[str, object]] = {}
+        for _, cp in df_cp.iterrows():
+            cc = str(cp["customer_code"] or "").strip()
+            cn = str(cp["customer_name"] or "").strip()
+            if cc in seen_codes:
+                continue
+            key = f"{cc}|{cn}"
+            if key not in extra_groups:
+                extra_groups[key] = {"الرمز": cc or "—", "العميل": cn or "—", "المدفوع": 0.0, "الربح": 0.0}
+            extra_groups[key]["المدفوع"] = float(extra_groups[key]["المدفوع"]) + float(cp["collected_amount"] or 0.0)
+            extra_groups[key]["الربح"] = float(extra_groups[key]["الربح"]) + float(cp["profit_amount"] or 0.0)
+
+        for g in extra_groups.values():
+            eff_paid = float(g["المدفوع"])
+            eff_prof = float(g["الربح"])
+            prof_pct = (eff_prof / eff_paid * 100.0) if eff_paid > 0 else 0.0
+            row_dict = {
+                "الرمز": g["الرمز"],
+                "العميل": g["العميل"],
+                "إجمالي الدين": 0.0,
+                "المدفوع": round(eff_paid, 2),
+                "الربح من المدفوع": round(eff_prof, 2),
+                "نسبة الربح %": round(prof_pct, 2),
+                "نوع الربح": "مسجّل",
+            }
+            for _, pt in df_pt.iterrows():
+                pid = int(pt["id"])
+                pct = float(pt["share_pct"] or 0.0)
+                share = round(eff_prof * (pct / 100.0), 2)
+                row_dict[f"حصة {pt['name']} ({pct}%)"] = share
+                partner_totals[pid]["إجمالي الحصص"] = round(float(partner_totals[pid]["إجمالي الحصص"]) + share, 2)
+            cust_rows.append(row_dict)
+
+    df_cust = pd.DataFrame(cust_rows)
+    df_partners_summary = pd.DataFrame(list(partner_totals.values())) if partner_totals else pd.DataFrame()
+
+    # جدول تفصيلي غير مكرر: سطر واحد لكل عميل مع أعمدة الشركاء أو جدول توزيع منضبط
+    dist_rows = []
+    for r in cust_rows:
+        for _, pt in df_pt.iterrows():
+            pct = float(pt["share_pct"] or 0.0)
+            share = r.get(f"حصة {pt['name']} ({pct}%)", 0.0)
+            dist_rows.append({
+                "الرمز": r["الرمز"],
+                "العميل": r["العميل"],
+                "المدفوع": r["المدفوع"],
+                "الربح من المدفوع": r["الربح من المدفوع"],
+                "الشريك": pt["name"],
+                "النسبة %": pct,
+                "حصة الربح": share,
+            })
+    df_dist = pd.DataFrame(dist_rows)
+    return df_cust, df_partners_summary, df_dist
+
+
 def build_trial_balance(conn: sqlite3.Connection, bals: dict[str, float]) -> pd.DataFrame:
     accs = conn.execute("SELECT code, name, acc_type, bal_type, opening_bal FROM accounts ORDER BY code").fetchall()
     rows = []
@@ -760,6 +882,24 @@ if nav == "dashboard":
     c2.metric("البنك (1102)", f"{bals.get('1102', 0):,.2f} {CURRENCY}")
     c3.metric("الشبكة / نقاط البيع (1103)", f"{bals.get('1103', 0):,.2f} {CURRENCY}")
     c4.metric("صافي الربح", f"{rev - exp:,.2f} {CURRENCY}")
+
+    st.divider()
+    st.subheader("📊 تقرير الربح من المدفوع موزع على الشركاء")
+    dash_pct = st.number_input("نسبة الربح التقديري من المدفوع (عند عدم تسجيل ربح صريح %)", min_value=0.0, max_value=100.0, value=20.0, step=1.0, key="dash_profit_pct")
+    df_cust_d, df_pt_sum_d, _ = build_customer_profit_reports(conn, fallback_profit_pct=float(dash_pct))
+    render_table_ar(df_cust_d, "لا توجد بيانات ربح للعملاء")
+    if not df_pt_sum_d.empty:
+        st.markdown("**ملخص توزيع الأرباح على الشركاء**")
+        render_table_ar(df_pt_sum_d, "لا يوجد شركاء")
+    if not df_cust_d.empty:
+        st.download_button("⬇️ تصدير تقرير الربح من المدفوع (CSV)", df_cust_d.to_csv(index=False).encode("utf-8-sig"), "تقرير_التحكم_الربح_من_المدفوع.csv", "text/csv")
+        dash_body = (
+            "<h4>الربح من المدفوع لكل عميل</h4>" + df_to_html_table(df_cust_d)
+            + "<h4>ملخص توزيع الشركاء</h4>" + df_to_html_table(df_pt_sum_d)
+        )
+        components.html(render_printable_sheet("تقرير الربح من المدفوع موزع على الشركاء", org, dash_body), height=420, scrolling=True)
+
+    st.divider()
     st.subheader("آخر كشوف الأهلية")
     df_a = pd.read_sql_query(
         """SELECT id AS "م", created_at AS "التاريخ والوقت", customer_name AS "العميل",
@@ -773,9 +913,6 @@ if nav == "dashboard":
 
 elif nav == "customers":
     df_c = pd.read_sql_query("SELECT * FROM customers ORDER BY id DESC", conn)
-    df_pt_c = pd.read_sql_query("SELECT * FROM partners ORDER BY id", conn)
-    df_cp_c = pd.read_sql_query("SELECT * FROM customer_profits ORDER BY id DESC", conn)
-
     df_c_view = df_c.rename(columns={
         "id": "م", "code": "الرمز", "name": "الاسم", "phone": "الجوال", "sector": "القطاع",
         "salary": "الراتب", "installments": "الأقساط", "obligations": "التزامات أخرى",
@@ -909,58 +1046,21 @@ elif nav == "customers":
                     st.rerun()
 
     with t5:
-        paid_by_code = {}
-        if not df_cp_c.empty:
-            for _, cp in df_cp_c.iterrows():
-                cc = str(cp["customer_code"])
-                paid_by_code[cc] = paid_by_code.get(cc, {"collected": 0.0, "profit": 0.0})
-                paid_by_code[cc]["collected"] += float(cp["collected_amount"] or 0.0)
-                paid_by_code[cc]["profit"] += float(cp["profit_amount"] or 0.0)
-
-        cust_summary_rows = []
-        partner_dist_rows = []
-        for _, c in df_c.iterrows():
-            cc = str(c["code"])
-            c_paid_tbl = float(c["paid_amount"] or 0.0)
-            c_col = paid_by_code.get(cc, {}).get("collected", 0.0)
-            c_prof = paid_by_code.get(cc, {}).get("profit", 0.0)
-            eff_paid = max(c_paid_tbl, c_col)
-            prof_pct = (c_prof / eff_paid * 100.0) if eff_paid > 0 else 0.0
-            row_dict = {
-                "الرمز": cc,
-                "العميل": c["name"],
-                "إجمالي الدين": round(float(c["total_debt"] or 0.0), 2),
-                "المدفوع": round(eff_paid, 2),
-                "الربح من المدفوع": round(c_prof, 2),
-                "نسبة الربح %": round(prof_pct, 2),
-            }
-            if not df_pt_c.empty:
-                for _, pt in df_pt_c.iterrows():
-                    share = round(c_prof * (float(pt["share_pct"]) / 100.0), 2)
-                    row_dict[f"حصة {pt['name']} ({pt['share_pct']}%)"] = share
-                    partner_dist_rows.append({
-                        "الرمز": cc,
-                        "العميل": c["name"],
-                        "المدفوع": round(eff_paid, 2),
-                        "الربح من المدفوع": round(c_prof, 2),
-                        "الشريك": pt["name"],
-                        "النسبة %": pt["share_pct"],
-                        "حصة الربح": share,
-                    })
-            cust_summary_rows.append(row_dict)
-
-        df_cust_profit = pd.DataFrame(cust_summary_rows)
-        df_cust_partner_dist = pd.DataFrame(partner_dist_rows)
+        fb_pct = st.number_input("نسبة الربح التقديري من المدفوع (عند عدم تسجيل ربح صريح %)", min_value=0.0, max_value=100.0, value=20.0, step=1.0, key="cust_fb_pct")
+        df_cust_profit, df_pt_sum, df_cust_partner_dist = build_customer_profit_reports(conn, fallback_profit_pct=float(fb_pct))
 
         tot_paid_all = float(df_cust_profit["المدفوع"].sum()) if not df_cust_profit.empty else 0.0
         tot_prof_all = float(df_cust_profit["الربح من المدفوع"].sum()) if not df_cust_profit.empty else 0.0
         m1, m2, m3 = st.columns(3)
         m1.metric("إجمالي المدفوع من العملاء", f"{tot_paid_all:,.2f} {CURRENCY}")
         m2.metric("إجمالي الربح من المدفوع", f"{tot_prof_all:,.2f} {CURRENCY}")
-        m3.metric("عدد الشركاء", str(len(df_pt_c)))
+        m3.metric("عدد الشركاء", str(len(df_pt_sum)))
 
-        st.markdown("**جدول الربح من المدفوع لكل عميل وموزع على الشركاء**")
+        st.markdown("**جدول الربح من المدفوع لكل عميل وموزع على الشركاء (بدون تكرار)**")
         render_table_ar(df_cust_profit, "لا توجد بيانات ربح للعملاء")
+
+        st.markdown("**ملخص توزيع الأرباح على الشركاء**")
+        render_table_ar(df_pt_sum, "لا يوجد شركاء مسجلون")
 
         if not df_cust_profit.empty:
             st.download_button(
@@ -973,7 +1073,8 @@ elif nav == "customers":
         report_body = (
             f"<p><strong>إجمالي المدفوع: {tot_paid_all:,.2f} {CURRENCY} | إجمالي الربح من المدفوع: {tot_prof_all:,.2f} {CURRENCY}</strong></p>"
             "<h4>الربح من المدفوع لكل عميل وحصص الشركاء</h4>" + df_to_html_table(df_cust_profit)
-            + "<h4>تفصيل التوزيع حسب الشريك</h4>" + df_to_html_table(df_cust_partner_dist)
+            + "<h4>ملخص توزيع الأرباح على الشركاء</h4>" + df_to_html_table(df_pt_sum)
+            + "<h4>تفصيل التوزيع حسب العميل والشريك</h4>" + df_to_html_table(df_cust_partner_dist)
         )
         cust_profit_html = render_printable_sheet("تقرير الربح من المدفوع موزع على الشركاء", org, report_body)
         st.download_button(
@@ -1537,20 +1638,8 @@ elif nav == "partners":
     )
     render_table_ar(df_cp, "لا توجد أرباح عملاء مسجلة")
 
-    df_dist = pd.DataFrame()
-    if not df_cp.empty and not df_pt.empty:
-        rows = []
-        for _, cp in df_cp.iterrows():
-            for _, pt in df_pt.iterrows():
-                pct = float(pt["share_pct"]) / 100.0
-                rows.append({
-                    "العميل": cp["العميل"], "المرجع": cp["المرجع"],
-                    "ربح العميل": cp["الربح المحقق"], "المبلغ المحصل": cp["المبلغ المحصل"],
-                    "الشريك": pt["name"], "النسبة %": pt["share_pct"],
-                    "حصة من الربح": round(float(cp["الربح المحقق"]) * pct, 2),
-                    "حصة من المحصل": round(float(cp["المبلغ المحصل"]) * pct, 2),
-                })
-        df_dist = pd.DataFrame(rows)
+    _, df_pt_sum_p, df_dist = build_customer_profit_reports(conn, fallback_profit_pct=0.0)
+    if not df_dist.empty:
         render_table_ar(df_dist, "لا يوجد توزيع أرباح")
         st.download_button("⬇️ تصدير تقرير الشركاء (CSV)", df_dist.to_csv(index=False).encode("utf-8-sig"), "تقرير_الشركاء.csv", "text/csv")
 
@@ -1558,6 +1647,7 @@ elif nav == "partners":
         f"<p><strong>إجمالي رؤوس أموال الشركاء: {total_capital:,.2f} {CURRENCY}</strong></p>"
         "<h4>الشركاء ورؤوس الأموال</h4>" + df_to_html_table(df_pt_view)
         + "<h4>أرباح العملاء</h4>" + df_to_html_table(df_cp)
+        + "<h4>ملخص توزيع الشركاء</h4>" + df_to_html_table(df_pt_sum_p)
         + "<h4>توزيع الأرباح على الشركاء</h4>" + df_to_html_table(df_dist)
     )
     components.html(render_printable_sheet("تقرير الشركاء وتوزيع الأرباح", org, print_body), height=460, scrolling=True)
