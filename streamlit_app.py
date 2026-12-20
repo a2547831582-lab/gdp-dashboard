@@ -437,8 +437,8 @@ def compute_balances(conn: sqlite3.Connection) -> dict[str, float]:
 
 
 def _allocate_partner_shares(amount: float, partner_rows: list[sqlite3.Row]) -> list[float]:
-    if not partner_rows:
-        return []
+    if not partner_rows or amount == 0.0:
+        return [0.0 for _ in partner_rows]
     total_pct = sum(float(pt["share_pct"] or 0.0) for pt in partner_rows)
     if total_pct <= 0:
         return [0.0 for _ in partner_rows]
@@ -496,7 +496,10 @@ def build_customer_profit_reports(
             "رأس المال": round(float(pt["capital"] or 0.0), 2),
             "المسحوبات": round(float(pt["withdrawn"] or 0.0), 2),
             "إجمالي الحصص": 0.0,
-            "صافي المستحق": round(float(pt["capital"] or 0.0) - float(pt["withdrawn"] or 0.0), 2),
+            "صافي مستحق الأرباح": round(-float(pt["withdrawn"] or 0.0), 2),
+            "إجمالي الحقوق (رأس المال + أرباح - مسحوبات)": round(
+                float(pt["capital"] or 0.0) - float(pt["withdrawn"] or 0.0), 2
+            ),
         }
         for pt in pt_rows
     }
@@ -542,7 +545,11 @@ def build_customer_profit_reports(
             pct = float(pt["share_pct"] or 0.0)
             row_dict[f"حصة {pt['name']} ({pct}%)"] = sh
             partner_totals[pid]["إجمالي الحصص"] = round(float(partner_totals[pid]["إجمالي الحصص"]) + sh, 2)
-            partner_totals[pid]["صافي المستحق"] = round(
+            partner_totals[pid]["صافي مستحق الأرباح"] = round(
+                float(partner_totals[pid]["إجمالي الحصص"]) - float(partner_totals[pid]["المسحوبات"]),
+                2,
+            )
+            partner_totals[pid]["إجمالي الحقوق (رأس المال + أرباح - مسحوبات)"] = round(
                 float(partner_totals[pid]["رأس المال"])
                 + float(partner_totals[pid]["إجمالي الحصص"])
                 - float(partner_totals[pid]["المسحوبات"]),
@@ -589,7 +596,11 @@ def build_customer_profit_reports(
                 pct = float(pt["share_pct"] or 0.0)
                 row_dict[f"حصة {pt['name']} ({pct}%)"] = sh
                 partner_totals[pid]["إجمالي الحصص"] = round(float(partner_totals[pid]["إجمالي الحصص"]) + sh, 2)
-                partner_totals[pid]["صافي المستحق"] = round(
+                partner_totals[pid]["صافي مستحق الأرباح"] = round(
+                    float(partner_totals[pid]["إجمالي الحصص"]) - float(partner_totals[pid]["المسحوبات"]),
+                    2,
+                )
+                partner_totals[pid]["إجمالي الحقوق (رأس المال + أرباح - مسحوبات)"] = round(
                     float(partner_totals[pid]["رأس المال"])
                     + float(partner_totals[pid]["إجمالي الحصص"])
                     - float(partner_totals[pid]["المسحوبات"]),
@@ -955,9 +966,10 @@ if nav == "dashboard":
     if not df_cust_d.empty:
         st.download_button("⬇️ تصدير تقرير الربح من المدفوع (CSV)", df_cust_d.to_csv(index=False).encode("utf-8-sig"), "تقرير_التحكم_الربح_من_المدفوع.csv", "text/csv")
         tot_shares_all = float(df_pt_sum_d["إجمالي الحصص"].sum()) if not df_pt_sum_d.empty else 0.0
-        tot_net_due = float(df_pt_sum_d["صافي المستحق"].sum()) if not df_pt_sum_d.empty else 0.0
+        tot_profit_due = float(df_pt_sum_d["صافي مستحق الأرباح"].sum()) if not df_pt_sum_d.empty else 0.0
+        tot_equity_due = float(df_pt_sum_d["إجمالي الحقوق (رأس المال + أرباح - مسحوبات)"].sum()) if not df_pt_sum_d.empty else 0.0
         dash_body = (
-            f"<p><strong>إجمالي الحصص الموزعة: {tot_shares_all:,.2f} {CURRENCY} | إجمالي صافي المستحق للشركاء: {tot_net_due:,.2f} {CURRENCY}</strong></p>"
+            f"<p><strong>إجمالي الحصص الموزعة: {tot_shares_all:,.2f} {CURRENCY} | صافي مستحق الأرباح: {tot_profit_due:,.2f} {CURRENCY} | إجمالي الحقوق: {tot_equity_due:,.2f} {CURRENCY}</strong></p>"
             "<h4>الربح من المدفوع لكل عميل (مع تواريخ العمليات)</h4>" + df_to_html_table(df_cust_d)
             + "<h4>ملخص وإجمالي كل شريك</h4>" + df_to_html_table(df_pt_sum_d)
         )
@@ -1072,7 +1084,14 @@ elif nav == "customers":
                 format_func=lambda i: f"{df_c.loc[df_c['id'] == i, 'code'].iloc[0]} — {df_c.loc[df_c['id'] == i, 'name'].iloc[0]}",
                 key="c_del_sel",
             )
+            del_profits = st.checkbox("حذف سجلات الأرباح والدفعات المرتبطة بهذا العميل أيضاً", value=True, key="c_del_profits")
             if st.button("تأكيد حذف العميل", type="primary"):
+                crow_del = df_c[df_c["id"] == cid].iloc[0]
+                if del_profits:
+                    conn.execute(
+                        "DELETE FROM customer_profits WHERE customer_code=? OR customer_name=?",
+                        (str(crow_del["code"]), str(crow_del["name"])),
+                    )
                 conn.execute("DELETE FROM customers WHERE id=?", (int(cid),))
                 conn.commit()
                 st.rerun()
@@ -1116,12 +1135,12 @@ elif nav == "customers":
         tot_paid_all = float(df_cust_profit["المدفوع"].sum()) if not df_cust_profit.empty else 0.0
         tot_prof_all = float(df_cust_profit["الربح من المدفوع"].sum()) if not df_cust_profit.empty else 0.0
         tot_shares_all = float(df_pt_sum["إجمالي الحصص"].sum()) if not df_pt_sum.empty else 0.0
-        tot_net_due = float(df_pt_sum["صافي المستحق"].sum()) if not df_pt_sum.empty else 0.0
+        tot_profit_due = float(df_pt_sum["صافي مستحق الأرباح"].sum()) if not df_pt_sum.empty else 0.0
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("إجمالي المدفوع من العملاء", f"{tot_paid_all:,.2f} {CURRENCY}")
         m2.metric("إجمالي الربح من المدفوع", f"{tot_prof_all:,.2f} {CURRENCY}")
         m3.metric("إجمالي الحصص الموزعة", f"{tot_shares_all:,.2f} {CURRENCY}")
-        m4.metric("إجمالي صافي المستحق", f"{tot_net_due:,.2f} {CURRENCY}")
+        m4.metric("صافي مستحق الأرباح", f"{tot_profit_due:,.2f} {CURRENCY}")
 
         st.markdown("**جدول الربح من المدفوع لكل عميل وموزع على الشركاء (بدون تكرار)**")
         render_table_ar(df_cust_profit, "لا توجد بيانات ربح للعملاء")
@@ -1138,7 +1157,7 @@ elif nav == "customers":
             )
 
         report_body = (
-            f"<p><strong>إجمالي المدفوع: {tot_paid_all:,.2f} {CURRENCY} | إجمالي الربح: {tot_prof_all:,.2f} {CURRENCY} | إجمالي صافي المستحق: {tot_net_due:,.2f} {CURRENCY}</strong></p>"
+            f"<p><strong>إجمالي المدفوع: {tot_paid_all:,.2f} {CURRENCY} | إجمالي الربح: {tot_prof_all:,.2f} {CURRENCY} | صافي مستحق الأرباح: {tot_profit_due:,.2f} {CURRENCY}</strong></p>"
             "<h4>الربح من المدفوع لكل عميل وحصص الشركاء</h4>" + df_to_html_table(df_cust_profit)
             + "<h4>ملخص وإجمالي كل شريك</h4>" + df_to_html_table(df_pt_sum)
             + "<h4>تفصيل التوزيع حسب العميل والشريك</h4>" + df_to_html_table(df_cust_partner_dist)
@@ -1714,9 +1733,10 @@ elif nav == "partners":
         st.download_button("⬇️ تصدير تقرير الشركاء (CSV)", df_dist.to_csv(index=False).encode("utf-8-sig"), "تقرير_الشركاء.csv", "text/csv")
 
     tot_shares_p = float(df_pt_sum_p["إجمالي الحصص"].sum()) if not df_pt_sum_p.empty else 0.0
-    tot_net_p = float(df_pt_sum_p["صافي المستحق"].sum()) if not df_pt_sum_p.empty else 0.0
+    tot_profit_due_p = float(df_pt_sum_p["صافي مستحق الأرباح"].sum()) if not df_pt_sum_p.empty else 0.0
+    tot_equity_due_p = float(df_pt_sum_p["إجمالي الحقوق (رأس المال + أرباح - مسحوبات)"].sum()) if not df_pt_sum_p.empty else 0.0
     print_body = (
-        f"<p><strong>إجمالي رؤوس الأموال: {total_capital:,.2f} {CURRENCY} | إجمالي الحصص: {tot_shares_p:,.2f} {CURRENCY} | إجمالي صافي المستحق: {tot_net_p:,.2f} {CURRENCY}</strong></p>"
+        f"<p><strong>إجمالي رؤوس الأموال: {total_capital:,.2f} {CURRENCY} | إجمالي الحصص: {tot_shares_p:,.2f} {CURRENCY} | صافي مستحق الأرباح: {tot_profit_due_p:,.2f} {CURRENCY} | إجمالي الحقوق: {tot_equity_due_p:,.2f} {CURRENCY}</strong></p>"
         "<h4>الشركاء ورؤوس الأموال</h4>" + df_to_html_table(df_pt_view)
         + "<h4>إجمالي وملخص كل شريك</h4>" + df_to_html_table(df_pt_sum_p)
         + "<h4>أرباح العملاء</h4>" + df_to_html_table(df_cp)
