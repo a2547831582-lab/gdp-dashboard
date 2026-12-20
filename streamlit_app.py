@@ -797,9 +797,55 @@ def render_table_ar(df: pd.DataFrame, empty_msg: str = "لا توجد سجلات
         st.dataframe(df, use_container_width=True, hide_index=True)
 
 
-def render_printable_sheet(title: str, org_row: sqlite3.Row, body_html: str) -> str:
+def render_printable_sheet(
+    title: str,
+    org_row: sqlite3.Row,
+    body_html: str,
+    page2_html: str = "",
+) -> str:
     logo_uri = get_logo_data_uri(org_row)
-    logo_img = f'<img src="{html.escape(logo_uri)}" alt="شعار المنشأة" style="max-height:68px;max-width:140px;object-fit:contain;margin-left:12px;" />' if logo_uri else ""
+    logo_img = (
+        f'<img src="{html.escape(logo_uri)}" alt="شعار المنشأة" '
+        f'style="max-height:58px;max-width:115px;object-fit:contain;margin-left:12px;" />'
+        if logo_uri else ""
+    )
+    header_html = f"""
+        <div class="top">
+            <div class="brand">
+                {logo_img}
+                <div>
+                    <h2 style="margin:0;color:#0F2942;font-size:18px;">{html.escape(org_row['name'])}</h2>
+                    <div style="font-size:11px;color:#475569;">
+                        سجل تجاري: {html.escape(org_row['cr_number'])} |
+                        هاتف: {html.escape(org_row['phone'])} |
+                        {html.escape(org_row['address'])}
+                    </div>
+                </div>
+            </div>
+            <div class="badge">{html.escape(title)}</div>
+        </div>
+    """
+    sigs_html = """
+        <div class="sigs">
+            <div class="sig-box">توقيع المحاسب<br/><br/>_________________</div>
+            <div class="sig-box">توقيع المدير<br/><br/>_________________</div>
+            <div class="sig-box">اعتماد الشركاء<br/><br/>_________________</div>
+        </div>
+    """
+    if page2_html.strip():
+        page1_footer = ""
+        page2_block = f"""
+            <div class="page-break"></div>
+            <div class="sheet page2">
+                {header_html}
+                {page2_html}
+                {sigs_html}
+            </div>
+        """
+    else:
+        page1_footer = sigs_html
+        page2_block = ""
+
     return f"""
     <!DOCTYPE html>
     <html lang="ar" dir="rtl">
@@ -807,40 +853,113 @@ def render_printable_sheet(title: str, org_row: sqlite3.Row, body_html: str) -> 
         <meta charset="utf-8" />
         <style>
             @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap');
-            body {{ font-family: 'IBM Plex Sans Arabic', sans-serif; background: #FFFFFF; color: #0F172A; margin: 0; padding: 14px; direction: rtl; }}
-            .sheet {{ background: #FFFFFF; border: 2px solid #0F2942; border-radius: 8px; padding: 20px 24px; max-width: 960px; margin: auto; }}
-            .top {{ display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #B68D2C; padding-bottom: 10px; margin-bottom: 16px; }}
-            .brand {{ display: flex; align-items: center; }}
-            .badge {{ background: #0F2942; color: #FFFFFF; padding: 7px 18px; border-radius: 6px; font-weight: 700; }}
-            table {{ width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 13px; }}
-            th, td {{ border: 1px solid #CBD5E1; padding: 8px 10px; text-align: right; }}
+            * {{ box-sizing: border-box; }}
+            body {{
+                font-family: 'IBM Plex Sans Arabic', sans-serif;
+                background: #FFFFFF;
+                color: #0F172A;
+                margin: 0;
+                padding: 12px;
+                direction: rtl;
+            }}
+            .sheet {{
+                background: #FFFFFF;
+                border: 2px solid #0F2942;
+                border-radius: 8px;
+                padding: 18px 20px;
+                width: 100%;
+                max-width: 1120px;
+                margin: 0 auto 16px;
+            }}
+            .top {{
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                gap: 12px;
+                border-bottom: 3px solid #B68D2C;
+                padding-bottom: 10px;
+                margin-bottom: 14px;
+            }}
+            .brand {{ display: flex; align-items: center; min-width: 0; }}
+            .badge {{
+                background: #0F2942;
+                color: #FFFFFF;
+                padding: 7px 14px;
+                border-radius: 6px;
+                font-weight: 700;
+                white-space: nowrap;
+                font-size: 13px;
+            }}
+            table {{
+                width: 100%;
+                border-collapse: collapse;
+                margin-bottom: 14px;
+                font-size: 11px;
+                overflow-wrap: anywhere;
+            }}
+            th, td {{
+                border: 1px solid #CBD5E1;
+                padding: 5px 6px;
+                text-align: right;
+                vertical-align: middle;
+            }}
             th {{ background: #F8FAFC; color: #0F2942; font-weight: 700; }}
-            .sigs {{ display: flex; justify-content: space-between; margin-top: 28px; text-align: center; }}
-            .sig-box {{ width: 30%; border-top: 1px dashed #64748B; padding-top: 6px; font-size: 12px; font-weight: 600; }}
-            .pbtn {{ background: #0F2942; color: #FFFFFF; border: none; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-family: inherit; margin-bottom: 10px; }}
-            @media print {{ .pbtn {{ display: none; }} body {{ padding: 0; }} .sheet {{ border: 2px solid #000; }} }}
+            tr {{ break-inside: avoid; page-break-inside: avoid; }}
+            .sigs {{
+                display: flex;
+                justify-content: space-between;
+                gap: 16px;
+                margin-top: 22px;
+                text-align: center;
+                break-inside: avoid;
+                page-break-inside: avoid;
+            }}
+            .sig-box {{
+                flex: 1;
+                border-top: 1px dashed #64748B;
+                padding-top: 6px;
+                font-size: 12px;
+                font-weight: 600;
+            }}
+            .pbtn {{
+                background: #0F2942;
+                color: #FFFFFF;
+                border: none;
+                padding: 8px 16px;
+                border-radius: 6px;
+                cursor: pointer;
+                font-family: inherit;
+                margin-bottom: 10px;
+            }}
+            .page-break {{ display: none; }}
+            @page {{ size: A4 landscape; margin: 10mm; }}
+            @media print {{
+                .pbtn {{ display: none; }}
+                body {{ padding: 0; margin: 0; }}
+                .sheet {{
+                    border: 2px solid #000;
+                    border-radius: 0;
+                    margin: 0;
+                    max-width: 100%;
+                }}
+                .page-break {{
+                    display: block;
+                    page-break-before: always;
+                    break-before: page;
+                }}
+                table {{ font-size: 10px; }}
+                th, td {{ padding: 4px 5px; }}
+            }}
         </style>
     </head>
     <body>
         <button class="pbtn" onclick="window.print()">🖨️ طباعة التقرير</button>
-        <div class="sheet">
-            <div class="top">
-                <div class="brand">
-                    {logo_img}
-                    <div>
-                        <h2 style="margin:0;color:#0F2942;">{html.escape(org_row['name'])}</h2>
-                        <div style="font-size:12px;color:#475569;">سجل تجاري: {html.escape(org_row['cr_number'])} | هاتف: {html.escape(org_row['phone'])} | {html.escape(org_row['address'])}</div>
-                    </div>
-                </div>
-                <div class="badge">{html.escape(title)}</div>
-            </div>
+        <div class="sheet page1">
+            {header_html}
             {body_html}
-            <div class="sigs">
-                <div class="sig-box">توقيع المحاسب<br/><br/>_________________</div>
-                <div class="sig-box">توقيع المدير<br/><br/>_________________</div>
-                <div class="sig-box">اعتماد الشركاء<br/><br/>_________________</div>
-            </div>
+            {page1_footer}
         </div>
+        {page2_block}
     </body>
     </html>
     """
@@ -963,12 +1082,12 @@ if nav == "dashboard":
         tot_shares_all = float(df_pt_sum_d["إجمالي الحصص"].sum()) if not df_pt_sum_d.empty else 0.0
         tot_profit_due = float(df_pt_sum_d["صافي مستحق الأرباح"].sum()) if not df_pt_sum_d.empty else 0.0
         tot_equity_due = float(df_pt_sum_d["إجمالي الحقوق (رأس المال + أرباح - مسحوبات)"].sum()) if not df_pt_sum_d.empty else 0.0
-        dash_body = (
+        dash_p1 = (
             f"<p><strong>إجمالي الحصص الموزعة: {tot_shares_all:,.2f} {CURRENCY} | صافي مستحق الأرباح: {tot_profit_due:,.2f} {CURRENCY} | إجمالي الحقوق: {tot_equity_due:,.2f} {CURRENCY}</strong></p>"
-            "<h4>الربح من المدفوع لكل عميل (مع تواريخ العمليات)</h4>" + df_to_html_table(df_cust_d)
-            + "<h4>ملخص وإجمالي مجموع حصص كل شريك</h4>" + df_to_html_table(df_pt_sum_d)
+            "<h4>ملخص وإجمالي مجموع حصص كل شريك</h4>" + df_to_html_table(df_pt_sum_d)
         )
-        components.html(render_printable_sheet("تقرير الربح من المدفوع موزع على الشركاء", org, dash_body), height=420, scrolling=True)
+        dash_p2 = "<h4>الربح من المدفوع لكل عميل (مع تواريخ العمليات)</h4>" + df_to_html_table(df_cust_d)
+        components.html(render_printable_sheet("تقرير الربح من المدفوع موزع على الشركاء", org, dash_p1, page2_html=dash_p2), height=440, scrolling=True)
 
     st.divider()
     st.subheader("آخر كشوف الأهلية")
@@ -1170,12 +1289,17 @@ elif nav == "customers":
                 "text/csv",
             )
 
-        report_body = (
+        page1_body = (
             f"<p><strong>إجمالي المدفوع: {tot_paid_all:,.2f} {CURRENCY} | إجمالي الربح: {tot_prof_all:,.2f} {CURRENCY} | إجمالي الحصص: {tot_shares_all:,.2f} {CURRENCY}</strong></p>"
-            "<h4>الربح من المدفوع لكل عميل وحصص الشركاء</h4>" + df_to_html_table(df_cust_profit)
-            + "<h4>ملخص وإجمالي مجموع حصص كل شريك</h4>" + df_to_html_table(df_pt_sum)
+            "<h4>ملخص وإجمالي مجموع حصص كل شريك</h4>" + df_to_html_table(df_pt_sum)
         )
-        cust_profit_html = render_printable_sheet("تقرير الربح من المدفوع موزع على الشركاء", org, report_body)
+        page2_body = "<h4>الربح من المدفوع لكل عميل وحصص الشركاء</h4>" + df_to_html_table(df_cust_profit)
+        cust_profit_html = render_printable_sheet(
+            "تقرير الربح من المدفوع موزع على الشركاء",
+            org,
+            page1_body,
+            page2_html=page2_body,
+        )
         st.download_button(
             "🖨️ تحميل التقرير للطباعة (HTML)",
             cust_profit_html.encode("utf-8"),
@@ -1750,13 +1874,13 @@ elif nav == "partners":
     tot_shares_p = float(df_pt_sum_p["إجمالي الحصص"].sum()) if not df_pt_sum_p.empty else 0.0
     tot_profit_due_p = float(df_pt_sum_p["صافي مستحق الأرباح"].sum()) if not df_pt_sum_p.empty else 0.0
     tot_equity_due_p = float(df_pt_sum_p["إجمالي الحقوق (رأس المال + أرباح - مسحوبات)"].sum()) if not df_pt_sum_p.empty else 0.0
-    print_body = (
+    pt_p1 = (
         f"<p><strong>إجمالي رؤوس الأموال: {total_capital:,.2f} {CURRENCY} | إجمالي الحصص: {tot_shares_p:,.2f} {CURRENCY} | صافي مستحق الأرباح: {tot_profit_due_p:,.2f} {CURRENCY} | إجمالي الحقوق: {tot_equity_due_p:,.2f} {CURRENCY}</strong></p>"
         "<h4>الشركاء ورؤوس الأموال</h4>" + df_to_html_table(df_pt_view)
         + "<h4>إجمالي وملخص مجموع حصص كل شريك</h4>" + df_to_html_table(df_pt_sum_p)
-        + "<h4>أرباح العملاء</h4>" + df_to_html_table(df_cp)
     )
-    components.html(render_printable_sheet("تقرير الشركاء وتوزيع الأرباح", org, print_body), height=460, scrolling=True)
+    pt_p2 = "<h4>أرباح العملاء</h4>" + df_to_html_table(df_cp)
+    components.html(render_printable_sheet("تقرير الشركاء وتوزيع الأرباح", org, pt_p1, page2_html=pt_p2), height=460, scrolling=True)
 
 elif nav == "settings":
     st.subheader("بيانات المنشأة والشعار")
