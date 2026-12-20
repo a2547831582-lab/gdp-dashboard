@@ -16,7 +16,7 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-DB_PATH = os.environ.get("SADAD_DB_PATH", "sadad_guarantee.db")
+DB_PATH = os.environ.get("SADAD_DB_PATH", "sadad_guarantee_v2.db")
 CURRENCY = "ر.س"
 
 BANKS_SEED = [
@@ -72,12 +72,6 @@ def get_conn() -> sqlite3.Connection:
     return conn
 
 
-def ensure_column(conn: sqlite3.Connection, table: str, col: str, col_def: str) -> None:
-    cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
-    if col not in cols:
-        conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {col_def}")
-
-
 def init_db() -> None:
     conn = get_conn()
     cur = conn.cursor()
@@ -98,7 +92,7 @@ def init_db() -> None:
             password_hash TEXT NOT NULL,
             role TEXT NOT NULL,
             active INTEGER NOT NULL DEFAULT 1,
-            must_change_pw INTEGER NOT NULL DEFAULT 1
+            must_change_pw INTEGER NOT NULL DEFAULT 0
         );
 
         CREATE TABLE IF NOT EXISTS accounts (
@@ -213,19 +207,11 @@ def init_db() -> None:
             total_repayment REAL NOT NULL,
             net_received REAL NOT NULL,
             eligible INTEGER NOT NULL,
-            status_text TEXT NOT NULL DEFAULT 'غير مؤهل',
+            status_text TEXT NOT NULL,
             reason TEXT NOT NULL
         );
         """
     )
-
-    # ترقية آمنة للأعمدة في قواعد البيانات القديمة
-    ensure_column(conn, "assessments", "status_text", "TEXT NOT NULL DEFAULT 'غير مؤهل'")
-    ensure_column(conn, "assessments", "estimated_amount", "REAL NOT NULL DEFAULT 0.0")
-    ensure_column(conn, "assessments", "dbr_cap_pct", "REAL NOT NULL DEFAULT 45.0")
-    ensure_column(conn, "customers", "installments", "REAL NOT NULL DEFAULT 0.0")
-    ensure_column(conn, "customers", "total_debt", "REAL NOT NULL DEFAULT 0.0")
-    ensure_column(conn, "customers", "paid_amount", "REAL NOT NULL DEFAULT 0.0")
 
     if cur.execute("SELECT COUNT(*) FROM org_settings").fetchone()[0] == 0:
         cur.execute(
@@ -235,10 +221,10 @@ def init_db() -> None:
 
     if cur.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
         cur.executemany(
-            "INSERT INTO users (username, password_hash, role, active, must_change_pw) VALUES (?, ?, ?, 1, ?)",
+            "INSERT INTO users (username, password_hash, role, active, must_change_pw) VALUES (?, ?, ?, 1, 0)",
             [
-                ("admin", hash_pw("Admin@12345"), "Admin", 1),
-                ("accountant", hash_pw("Accountant@12345"), "Accountant", 1),
+                ("admin", hash_pw("Admin@12345"), "Admin"),
+                ("accountant", hash_pw("Accountant@12345"), "Accountant"),
             ],
         )
 
@@ -270,7 +256,7 @@ def init_db() -> None:
     if cur.execute("SELECT COUNT(*) FROM customers").fetchone()[0] == 0:
         cur.execute(
             "INSERT INTO customers (code, name, phone, sector, salary, installments, obligations, simah, total_debt, paid_amount, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            ("CL-001", "سالم فهد الدوسري", "0554443322", "حكومي", 16000.0, 2200.0, 500.0, "منتظم", 120000.0, 30000.0, "ملف تسوية"),
+            ("CL-001", "سالم فهد الدوسري", "0554443322", "حكومي", 16000.0, 2200.0, 500.0, "منتظم", 120000.0, 30000.0, "ملف تسوية نشط"),
         )
 
     if cur.execute("SELECT COUNT(*) FROM customer_profits").fetchone()[0] == 0:
@@ -303,7 +289,16 @@ def compute_balances() -> dict[str, float]:
     return bals
 
 
-def calc_eligibility(customer_name: str, sector: str, simah: str, salary: float, obligations: float, req_amt: float, months: int, p: sqlite3.Row) -> dict:
+def calc_eligibility(
+    customer_name: str,
+    sector: str,
+    simah: str,
+    salary: float,
+    obligations: float,
+    req_amt: float,
+    months: int,
+    p: sqlite3.Row,
+) -> dict:
     dbr_cap = float(p["gov_dbr"]) if sector in ("حكومي", "متقاعد") else float(p["priv_dbr"])
     avail_inst = max(0.0, float(salary) * dbr_cap - float(obligations))
     dbr_pct = (float(obligations) / float(salary) * 100.0) if salary > 0 else 0.0
@@ -380,11 +375,10 @@ apply_style()
 conn = get_conn()
 org = conn.execute("SELECT * FROM org_settings WHERE id = 1").fetchone()
 
-# رابط الإدارة المباشر لرؤية التقارير (قراءة فقط)
 qp_token = st.query_params.get("report_token", "")
 if qp_token and hmac.compare_digest(str(qp_token), org["mgmt_report_token"]):
-    st.markdown(f'<div class="hdr"><h3 style="margin:0;">{html.escape(org["name"])} — تقارير الإدارة (قراءة فقط)</h3></div>', unsafe_allow_html=True)
     bals = compute_balances()
+    st.markdown(f'<div class="hdr"><h3 style="margin:0;">{html.escape(org["name"])} — تقارير الإدارة (قراءة فقط)</h3></div>', unsafe_allow_html=True)
     c1, c2, c3 = st.columns(3)
     c1.metric("الصندوق (1101)", f"{bals.get('1101', 0):,.2f} {CURRENCY}")
     c2.metric("البنك (1102)", f"{bals.get('1102', 0):,.2f} {CURRENCY}")
@@ -396,7 +390,7 @@ if qp_token and hmac.compare_digest(str(qp_token), org["mgmt_report_token"]):
 st.session_state.setdefault("user", None)
 if st.session_state.user is None:
     st.markdown(f'<div class="hdr"><h3 style="margin:0;">🏛️ {html.escape(org["name"])}</h3><small>SQLite: {html.escape(DB_PATH)}</small></div>', unsafe_allow_html=True)
-    st.info("الدخول الأولي: `admin` / `Admin@12345` أو `accountant` / `Accountant@12345`")
+    st.info("الدخول: `admin` / `Admin@12345` أو `accountant` / `Accountant@12345`")
     with st.form("login"):
         u = st.text_input("اسم المستخدم", value="admin")
         p = st.text_input("كلمة المرور", value="Admin@12345", type="password")
@@ -410,20 +404,6 @@ if st.session_state.user is None:
     st.stop()
 
 user = st.session_state.user
-if user.get("must_change_pw"):
-    with st.form("force_pw"):
-        cur_p = st.text_input("الحالية", type="password")
-        new_p = st.text_input("الجديدة (8 أحرف+)", type="password")
-        cnf_p = st.text_input("تأكيد الجديدة", type="password")
-        if st.form_submit_button("تغيير كلمة المرور"):
-            if verify_pw(cur_p, user["password_hash"]) and new_p == cnf_p and len(new_p) >= 8:
-                conn.execute("UPDATE users SET password_hash = ?, must_change_pw = 0 WHERE id = ?", (hash_pw(new_p), user["id"]))
-                conn.commit()
-                st.session_state.user = None
-                st.rerun()
-            else:
-                st.error("تحقق من المدخلات.")
-    st.stop()
 
 NAV = [
     ("dashboard", "📊 لوحة التحكم"),
@@ -463,21 +443,43 @@ if nav == "dashboard":
 elif nav == "customers":
     df_c = pd.read_sql_query("SELECT * FROM customers ORDER BY id DESC", conn)
     st.dataframe(df_c, use_container_width=True)
-    with st.form("c_add", clear_on_submit=True):
-        c1, c2, c3, c4 = st.columns(4)
-        code = c1.text_input("الرمز", value=f"CL-{conn.execute('SELECT COUNT(*) FROM customers').fetchone()[0]+1:03d}")
-        name = c2.text_input("الاسم")
-        phone = c3.text_input("الجوال")
-        sector = c4.selectbox("القطاع", ["حكومي", "خاص", "متقاعد"])
-        c5, c6, c7, c8 = st.columns(4)
-        sal = c5.number_input("الراتب", min_value=0.0, step=500.0)
-        inst = c6.number_input("الأقساط", min_value=0.0, step=200.0)
-        obl = c7.number_input("التزامات أخرى", min_value=0.0, step=200.0)
-        debt = c8.number_input("إجمالي الدين", min_value=0.0, step=1000.0)
-        if st.form_submit_button("حفظ العميل") and name.strip():
-            conn.execute("INSERT INTO customers (code, name, phone, sector, salary, installments, obligations, total_debt) VALUES (?,?,?,?,?,?,?,?)", (code.strip(), name.strip(), phone.strip(), sector, sal, inst, obl, debt))
-            conn.commit()
-            st.rerun()
+    t1, t2, t3 = st.tabs(["➕ إضافة عميل", "✏️ تعديل عميل", "🗑️ حذف عميل"])
+    with t1:
+        with st.form("c_add", clear_on_submit=True):
+            c1, c2, c3, c4 = st.columns(4)
+            code = c1.text_input("الرمز", value=f"CL-{conn.execute('SELECT COUNT(*) FROM customers').fetchone()[0]+1:03d}")
+            name = c2.text_input("الاسم")
+            phone = c3.text_input("الجوال")
+            sector = c4.selectbox("القطاع", ["حكومي", "خاص", "متقاعد"])
+            c5, c6, c7, c8 = st.columns(4)
+            sal = c5.number_input("الراتب", min_value=0.0, step=500.0)
+            inst = c6.number_input("الأقساط", min_value=0.0, step=200.0)
+            obl = c7.number_input("التزامات أخرى", min_value=0.0, step=200.0)
+            debt = c8.number_input("إجمالي الدين", min_value=0.0, step=1000.0)
+            if st.form_submit_button("حفظ العميل") and name.strip():
+                conn.execute("INSERT INTO customers (code, name, phone, sector, salary, installments, obligations, total_debt) VALUES (?,?,?,?,?,?,?,?)", (code.strip(), name.strip(), phone.strip(), sector, sal, inst, obl, debt))
+                conn.commit()
+                st.rerun()
+    with t2:
+        if not df_c.empty:
+            cid = st.selectbox("اختر عميلاً", df_c["id"].tolist(), format_func=lambda i: df_c.loc[df_c["id"] == i, "name"].iloc[0], key="c_edit_sel")
+            row = df_c[df_c["id"] == cid].iloc[0]
+            with st.form("c_upd"):
+                c1, c2, c3 = st.columns(3)
+                name = c1.text_input("الاسم", value=row["name"])
+                sal = c2.number_input("الراتب", value=float(row["salary"]), step=500.0)
+                debt = c3.number_input("إجمالي الدين", value=float(row["total_debt"]), step=1000.0)
+                if st.form_submit_button("تحديث"):
+                    conn.execute("UPDATE customers SET name=?, salary=?, total_debt=? WHERE id=?", (name.strip(), sal, debt, int(cid)))
+                    conn.commit()
+                    st.rerun()
+    with t3:
+        if not df_c.empty:
+            cid = st.selectbox("اختر عميلاً للحذف", df_c["id"].tolist(), format_func=lambda i: df_c.loc[df_c["id"] == i, "name"].iloc[0], key="c_del_sel")
+            if st.button("تأكيد الحذف"):
+                conn.execute("DELETE FROM customers WHERE id=?", (int(cid),))
+                conn.commit()
+                st.rerun()
 
 elif nav == "eligibility":
     banks = conn.execute("SELECT * FROM providers WHERE kind='bank' AND active=1 ORDER BY name").fetchall()
@@ -542,6 +544,9 @@ elif nav == "eligibility":
             unsafe_allow_html=True,
         )
 
+    st.subheader("سجل كشوف الأهلية")
+    st.dataframe(pd.read_sql_query("SELECT id, created_at, customer_name, provider_kind, provider_name, status_text, estimated_amount, monthly_installment, dbr_pct FROM assessments ORDER BY id DESC", conn), use_container_width=True)
+
 elif nav == "providers":
     df_p = pd.read_sql_query("SELECT id, kind, name, product, gov_dbr, priv_dbr, min_salary, apr, max_months, active FROM providers ORDER BY kind, name", conn)
     st.dataframe(df_p, use_container_width=True)
@@ -601,16 +606,25 @@ elif nav == "treasury":
     for tab, code, title in [(tb1, "1101", "الصندوق الرئيسي"), (tb2, "1102", "البنك الرئيسي"), (tb3, "1103", "الشبكة / POS")]:
         with tab:
             st.metric(title, f"{bals.get(code, 0):,.2f} {CURRENCY}")
-            df_t = pd.read_sql_query(
-                "SELECT voucher_no, kind, v_date, party, amount, method, status, description FROM vouchers WHERE acc_code=? ORDER BY id DESC",
-                conn,
-                params=(code,),
-            )
+            df_t = pd.read_sql_query("SELECT voucher_no, kind, v_date, party, amount, method, status, description FROM vouchers WHERE acc_code=? ORDER BY id DESC", conn, params=(code,))
             st.dataframe(df_t, use_container_width=True)
 
 elif nav == "journals":
     df_j = pd.read_sql_query("SELECT * FROM journal_entries ORDER BY id DESC", conn)
     st.dataframe(df_j, use_container_width=True)
+    accs = conn.execute("SELECT code, name FROM accounts ORDER BY code").fetchall()
+    acc_opts = {f"{a['code']} - {a['name']}": a["code"] for a in accs}
+    with st.form("j_add", clear_on_submit=True):
+        c1, c2, c3, c4 = st.columns(4)
+        jv_no = c1.text_input("رقم القيد", value=f"JV-{conn.execute('SELECT COUNT(*) FROM journal_entries').fetchone()[0]+1:04d}")
+        dr = acc_opts[c2.selectbox("مدين", list(acc_opts.keys()))]
+        cr = acc_opts[c3.selectbox("دائن", list(acc_opts.keys()), index=min(1, len(acc_opts) - 1))]
+        amt = c4.number_input("المبلغ", min_value=0.0, step=100.0)
+        desc = st.text_input("البيان")
+        if st.form_submit_button("ترحيل قيد") and amt > 0:
+            conn.execute("INSERT INTO journal_entries (jv_no, j_date, debit_code, credit_code, amount, description, status, created_by) VALUES (?,?,?,?,?,?,'Posted',?)", (jv_no.strip(), date.today().isoformat(), dr, cr, amt, desc.strip(), user["username"]))
+            conn.commit()
+            st.rerun()
 
 elif nav == "accounts":
     df_a = pd.read_sql_query("SELECT * FROM accounts ORDER BY code", conn)
@@ -629,23 +643,19 @@ elif nav == "partners":
     with st.form("cp_add", clear_on_submit=True):
         c1, c2, c3, c4 = st.columns(4)
         cpick = c1.selectbox("العميل", list(cmap.keys()) if cmap else ["CL-001 - عميل"])
-        tx_ref = c2.text_input("رقم العملية / التمويل", value="FIN-102")
+        tx_ref = c2.text_input("رقم العملية", value="FIN-102")
         p_amt = c3.number_input("الربح المحقق", min_value=0.0, step=500.0)
         c_amt = c4.number_input("المبلغ المحصل", min_value=0.0, step=500.0)
         notes = st.text_input("ملاحظات")
         if st.form_submit_button("حفظ ربح العميل") and p_amt > 0:
             ccode, cname = cmap.get(cpick, ("CL-001", cpick))
-            conn.execute(
-                "INSERT INTO customer_profits (customer_code, customer_name, tx_ref, realized_date, profit_amount, collected_amount, notes, created_by) VALUES (?,?,?,?,?,?,?,?)",
-                (ccode, cname, tx_ref.strip(), date.today().isoformat(), p_amt, c_amt, notes.strip(), user["username"]),
-            )
+            conn.execute("INSERT INTO customer_profits (customer_code, customer_name, tx_ref, realized_date, profit_amount, collected_amount, notes, created_by) VALUES (?,?,?,?,?,?,?,?)", (ccode, cname, tx_ref.strip(), date.today().isoformat(), p_amt, c_amt, notes.strip(), user["username"]))
             conn.commit()
             st.rerun()
 
     st.subheader("تقرير أرباح العملاء وتوزيع الشركاء")
     df_cp = pd.read_sql_query("SELECT id, customer_code, customer_name, tx_ref, realized_date, profit_amount, collected_amount, (profit_amount - collected_amount) AS remaining_profit, notes FROM customer_profits ORDER BY id DESC", conn)
     st.dataframe(df_cp, use_container_width=True)
-
     if not df_cp.empty and not df_pt.empty:
         rows = []
         for _, cp in df_cp.iterrows():
@@ -658,7 +668,7 @@ elif nav == "partners":
                     "المبلغ المحصل": cp["collected_amount"],
                     "الشريك": pt["name"],
                     "النسبة %": pt["share_pct"],
-                    "حصة من الربح المحقق": round(float(cp["profit_amount"]) * pct, 2),
+                    "حصة من الربح": round(float(cp["profit_amount"]) * pct, 2),
                     "حصة من المحصل": round(float(cp["collected_amount"]) * pct, 2),
                 })
         df_dist = pd.DataFrame(rows)
