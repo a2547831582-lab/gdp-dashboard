@@ -626,21 +626,105 @@ elif nav == "eligibility":
     )
 
 elif nav == "providers":
-    df_p = pd.read_sql_query("SELECT id, kind, name, product, gov_dbr, priv_dbr, min_salary, apr, max_months, active FROM providers ORDER BY kind, name", conn)
+    df_p = pd.read_sql_query(
+        "SELECT id, kind, name, product, gov_dbr, priv_dbr, min_salary, apr, max_months, fee_pct, fee_cap, max_amount, active FROM providers ORDER BY kind, name",
+        conn,
+    )
     st.dataframe(df_p, use_container_width=True)
-    with st.form("p_add"):
-        c1, c2, c3, c4 = st.columns(4)
-        kind = c1.selectbox("النوع", ["bank", "finance"], format_func=lambda k: "بنك" if k == "bank" else "شركة تمويل")
-        name = c2.text_input("الاسم")
-        prod = c3.text_input("المنتج", value="التمويل الشخصي")
-        apr = c4.number_input("APR %", value=5.0)
-        if st.form_submit_button("إضافة جهة") and name.strip():
-            try:
-                conn.execute("INSERT INTO providers (kind, name, product, apr, active) VALUES (?,?,?,?,1)", (kind, name.strip(), prod.strip(), apr))
+
+    p_add, p_edit, p_del = st.tabs(["➕ إضافة جهة", "✏️ تعديل جهة", "🗑️ حذف جهة"])
+
+    with p_add:
+        with st.form("p_add_form", clear_on_submit=True):
+            c1, c2, c3, c4 = st.columns(4)
+            kind = c1.selectbox("النوع", ["bank", "finance"], format_func=lambda k: "بنك" if k == "bank" else "شركة تمويل")
+            name = c2.text_input("الاسم")
+            prod = c3.text_input("المنتج", value="التمويل الشخصي")
+            apr = c4.number_input("APR %", min_value=0.0, value=5.0, step=0.1)
+            c5, c6, c7, c8 = st.columns(4)
+            gov_dbr = c5.number_input("حد التحمل حكومي", min_value=0.0, max_value=1.0, value=0.45, step=0.01, format="%.4f")
+            priv_dbr = c6.number_input("حد التحمل خاص", min_value=0.0, max_value=1.0, value=0.3333, step=0.01, format="%.4f")
+            min_sal = c7.number_input("الحد الأدنى للراتب", min_value=0.0, value=4000.0, step=500.0)
+            max_m = c8.number_input("أقصى مدة (أشهر)", min_value=6, max_value=360, value=60, step=6)
+            c9, c10, c11, c12 = st.columns(4)
+            fee_pct = c9.number_input("الرسوم الإدارية %", min_value=0.0, value=1.0, step=0.1)
+            fee_cap = c10.number_input("سقف الرسوم", min_value=0.0, value=5000.0, step=500.0)
+            max_amt = c11.number_input("أقصى مبلغ للتمويل", min_value=0.0, value=1000000.0, step=50000.0)
+            active = c12.selectbox("الحالة", [1, 0], format_func=lambda v: "نشط" if v == 1 else "موقوف")
+            if st.form_submit_button("إضافة جهة") and name.strip():
+                try:
+                    conn.execute(
+                        """INSERT INTO providers (kind, name, product, gov_dbr, priv_dbr, min_salary, apr, max_months, fee_pct, fee_cap, max_amount, active)
+                           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (kind, name.strip(), prod.strip(), float(gov_dbr), float(priv_dbr), float(min_sal), float(apr), int(max_m), float(fee_pct), float(fee_cap), float(max_amt), int(active)),
+                    )
+                    conn.commit()
+                    st.success("تمت إضافة الجهة.")
+                    st.rerun()
+                except sqlite3.IntegrityError as e:
+                    st.error(f"تعذر إضافة الجهة: {e}")
+
+    with p_edit:
+        if df_p.empty:
+            st.info("لا توجد جهات للتعديل.")
+        else:
+            pid = st.selectbox(
+                "اختر جهة للتعديل",
+                df_p["id"].tolist(),
+                format_func=lambda i: f"{df_p.loc[df_p['id']==i,'name'].iloc[0]} — {df_p.loc[df_p['id']==i,'product'].iloc[0]}",
+                key="p_edit_sel",
+            )
+            prow = df_p[df_p["id"] == pid].iloc[0]
+            with st.form("p_edit_form"):
+                c1, c2, c3, c4 = st.columns(4)
+                kind = c1.selectbox(
+                    "النوع",
+                    ["bank", "finance"],
+                    index=0 if prow["kind"] == "bank" else 1,
+                    format_func=lambda k: "بنك" if k == "bank" else "شركة تمويل",
+                )
+                name = c2.text_input("الاسم", value=str(prow["name"]))
+                prod = c3.text_input("المنتج", value=str(prow["product"]))
+                apr = c4.number_input("APR %", min_value=0.0, value=float(prow["apr"]), step=0.1)
+                c5, c6, c7, c8 = st.columns(4)
+                gov_dbr = c5.number_input("حد التحمل حكومي", min_value=0.0, max_value=1.0, value=float(prow["gov_dbr"]), step=0.01, format="%.4f")
+                priv_dbr = c6.number_input("حد التحمل خاص", min_value=0.0, max_value=1.0, value=float(prow["priv_dbr"]), step=0.01, format="%.4f")
+                min_sal = c7.number_input("الحد الأدنى للراتب", min_value=0.0, value=float(prow["min_salary"]), step=500.0)
+                max_m = c8.number_input("أقصى مدة (أشهر)", min_value=6, max_value=360, value=int(prow["max_months"]), step=6)
+                c9, c10, c11, c12 = st.columns(4)
+                fee_pct = c9.number_input("الرسوم الإدارية %", min_value=0.0, value=float(prow["fee_pct"]), step=0.1)
+                fee_cap = c10.number_input("سقف الرسوم", min_value=0.0, value=float(prow["fee_cap"]), step=500.0)
+                max_amt = c11.number_input("أقصى مبلغ للتمويل", min_value=0.0, value=float(prow["max_amount"]), step=50000.0)
+                active = c12.selectbox("الحالة", [1, 0], index=0 if int(prow["active"]) == 1 else 1, format_func=lambda v: "نشط" if v == 1 else "موقوف")
+                if st.form_submit_button("تحديث الجهة") and name.strip():
+                    try:
+                        conn.execute(
+                            """UPDATE providers
+                               SET kind=?, name=?, product=?, gov_dbr=?, priv_dbr=?, min_salary=?, apr=?, max_months=?, fee_pct=?, fee_cap=?, max_amount=?, active=?
+                               WHERE id=?""",
+                            (kind, name.strip(), prod.strip(), float(gov_dbr), float(priv_dbr), float(min_sal), float(apr), int(max_m), float(fee_pct), float(fee_cap), float(max_amt), int(active), int(pid)),
+                        )
+                        conn.commit()
+                        st.success("تم تحديث بيانات الجهة.")
+                        st.rerun()
+                    except sqlite3.IntegrityError as e:
+                        st.error(f"تعذر تحديث الجهة: {e}")
+
+    with p_del:
+        if df_p.empty:
+            st.info("لا توجد جهات للحذف.")
+        else:
+            pid = st.selectbox(
+                "اختر جهة للحذف",
+                df_p["id"].tolist(),
+                format_func=lambda i: f"{df_p.loc[df_p['id']==i,'name'].iloc[0]} — {df_p.loc[df_p['id']==i,'product'].iloc[0]}",
+                key="p_del_sel",
+            )
+            if st.button("تأكيد حذف الجهة", type="primary"):
+                conn.execute("DELETE FROM providers WHERE id=?", (int(pid),))
                 conn.commit()
+                st.success("تم حذف الجهة.")
                 st.rerun()
-            except sqlite3.IntegrityError as e:
-                st.error(f"تعذر إضافة الجهة: {e}")
 
 elif nav == "vouchers":
     t_add, t_rev = st.tabs(["➕ إضافة سند (قبض / صرف)", "📋 قائمة السندات والمراجعة"])
