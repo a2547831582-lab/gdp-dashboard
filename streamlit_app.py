@@ -233,6 +233,7 @@ def init_db(conn: sqlite3.Connection) -> None:
             simah TEXT NOT NULL DEFAULT 'منتظم',
             total_debt REAL NOT NULL DEFAULT 0.0,
             paid_amount REAL NOT NULL DEFAULT 0.0,
+            entry_date TEXT DEFAULT '',
             notes TEXT DEFAULT ''
         );
 
@@ -318,6 +319,10 @@ def init_db(conn: sqlite3.Connection) -> None:
         );
         """
     )
+
+    cust_cols = {r["name"] for r in cur.execute("PRAGMA table_info(customers)").fetchall()}
+    if "entry_date" not in cust_cols:
+        cur.execute("ALTER TABLE customers ADD COLUMN entry_date TEXT DEFAULT ''")
 
     org_cols = {r["name"] for r in cur.execute("PRAGMA table_info(org_settings)").fetchall()}
     if "logo_base64" not in org_cols:
@@ -496,10 +501,8 @@ def build_customer_profit_reports(
             "رأس المال": round(float(pt["capital"] or 0.0), 2),
             "المسحوبات": round(float(pt["withdrawn"] or 0.0), 2),
             "إجمالي الحصص": 0.0,
-            "صافي مستحق الأرباح": round(-float(pt["withdrawn"] or 0.0), 2),
-            "إجمالي الحقوق (رأس المال + أرباح - مسحوبات)": round(
-                float(pt["capital"] or 0.0) - float(pt["withdrawn"] or 0.0), 2
-            ),
+            "صافي مستحق الأرباح": 0.0,
+            "إجمالي الحقوق (رأس المال + أرباح - مسحوبات)": 0.0,
         }
         for pt in pt_rows
     }
@@ -508,6 +511,7 @@ def build_customer_profit_reports(
     for _, c in df_c.iterrows():
         cc = str(c["code"] or "").strip()
         cn = str(c["name"] or "").strip()
+        c_date = str(c["entry_date"] or "").strip() if "entry_date" in c.index else ""
         seen_codes.add(cc)
         c_paid_tbl = float(c["paid_amount"] or 0.0)
         rec = profit_by_code.get(cc) or profit_by_name.get(cn) or {"collected": 0.0, "profit": 0.0, "dates": []}
@@ -524,7 +528,11 @@ def build_customer_profit_reports(
             source_note = "—"
         prof_pct = (eff_prof / eff_paid * 100.0) if eff_paid > 0 else 0.0
 
-        dates_list = list(rec.get("dates") or []) or voucher_dates_by_party.get(cn, [])
+        dates_list = list(rec.get("dates") or [])
+        if c_date and c_date not in dates_list:
+            dates_list.insert(0, c_date)
+        if not dates_list:
+            dates_list = voucher_dates_by_party.get(cn, [])
         last_date = dates_list[-1] if dates_list else "—"
         all_dates = " ، ".join(dates_list) if dates_list else "—"
 
@@ -545,16 +553,6 @@ def build_customer_profit_reports(
             pct = float(pt["share_pct"] or 0.0)
             row_dict[f"حصة {pt['name']} ({pct}%)"] = sh
             partner_totals[pid]["إجمالي الحصص"] = round(float(partner_totals[pid]["إجمالي الحصص"]) + sh, 2)
-            partner_totals[pid]["صافي مستحق الأرباح"] = round(
-                float(partner_totals[pid]["إجمالي الحصص"]) - float(partner_totals[pid]["المسحوبات"]),
-                2,
-            )
-            partner_totals[pid]["إجمالي الحقوق (رأس المال + أرباح - مسحوبات)"] = round(
-                float(partner_totals[pid]["رأس المال"])
-                + float(partner_totals[pid]["إجمالي الحصص"])
-                - float(partner_totals[pid]["المسحوبات"]),
-                2,
-            )
         cust_rows.append(row_dict)
 
     if not df_cp.empty:
@@ -596,17 +594,14 @@ def build_customer_profit_reports(
                 pct = float(pt["share_pct"] or 0.0)
                 row_dict[f"حصة {pt['name']} ({pct}%)"] = sh
                 partner_totals[pid]["إجمالي الحصص"] = round(float(partner_totals[pid]["إجمالي الحصص"]) + sh, 2)
-                partner_totals[pid]["صافي مستحق الأرباح"] = round(
-                    float(partner_totals[pid]["إجمالي الحصص"]) - float(partner_totals[pid]["المسحوبات"]),
-                    2,
-                )
-                partner_totals[pid]["إجمالي الحقوق (رأس المال + أرباح - مسحوبات)"] = round(
-                    float(partner_totals[pid]["رأس المال"])
-                    + float(partner_totals[pid]["إجمالي الحصص"])
-                    - float(partner_totals[pid]["المسحوبات"]),
-                    2,
-                )
             cust_rows.append(row_dict)
+
+    for pid, pt_sum in partner_totals.items():
+        cap = float(pt_sum["رأس المال"])
+        wd = float(pt_sum["المسحوبات"])
+        sh_tot = float(pt_sum["إجمالي الحصص"])
+        pt_sum["صافي مستحق الأرباح"] = round(sh_tot - wd, 2)
+        pt_sum["إجمالي الحقوق (رأس المال + أرباح - مسحوبات)"] = round(cap + sh_tot - wd, 2)
 
     df_cust = pd.DataFrame(cust_rows)
     df_partners_summary = pd.DataFrame(list(partner_totals.values())) if partner_totals else pd.DataFrame()
@@ -961,7 +956,7 @@ if nav == "dashboard":
     df_cust_d, df_pt_sum_d, _ = build_customer_profit_reports(conn, fallback_profit_pct=float(dash_pct))
     render_table_ar(df_cust_d, "لا توجد بيانات ربح للعملاء")
     if not df_pt_sum_d.empty:
-        st.markdown("**ملخص وإجمالي كل شريك**")
+        st.markdown("**ملخص وإجمالي مجموع حصص كل شريك**")
         render_table_ar(df_pt_sum_d, "لا يوجد شركاء")
     if not df_cust_d.empty:
         st.download_button("⬇️ تصدير تقرير الربح من المدفوع (CSV)", df_cust_d.to_csv(index=False).encode("utf-8-sig"), "تقرير_التحكم_الربح_من_المدفوع.csv", "text/csv")
@@ -971,7 +966,7 @@ if nav == "dashboard":
         dash_body = (
             f"<p><strong>إجمالي الحصص الموزعة: {tot_shares_all:,.2f} {CURRENCY} | صافي مستحق الأرباح: {tot_profit_due:,.2f} {CURRENCY} | إجمالي الحقوق: {tot_equity_due:,.2f} {CURRENCY}</strong></p>"
             "<h4>الربح من المدفوع لكل عميل (مع تواريخ العمليات)</h4>" + df_to_html_table(df_cust_d)
-            + "<h4>ملخص وإجمالي كل شريك</h4>" + df_to_html_table(df_pt_sum_d)
+            + "<h4>ملخص وإجمالي مجموع حصص كل شريك</h4>" + df_to_html_table(df_pt_sum_d)
         )
         components.html(render_printable_sheet("تقرير الربح من المدفوع موزع على الشركاء", org, dash_body), height=420, scrolling=True)
 
@@ -992,7 +987,8 @@ elif nav == "customers":
     df_c_view = df_c.rename(columns={
         "id": "م", "code": "الرمز", "name": "الاسم", "phone": "الجوال", "sector": "القطاع",
         "salary": "الراتب", "installments": "الأقساط", "obligations": "التزامات أخرى",
-        "simah": "سمة", "total_debt": "إجمالي الدين", "paid_amount": "المدفوع", "notes": "ملاحظات",
+        "simah": "سمة", "total_debt": "إجمالي الدين", "paid_amount": "المدفوع",
+        "entry_date": "التاريخ", "notes": "ملاحظات",
     })
     render_table_ar(df_c_view, "لا يوجد عملاء مسجلون")
 
@@ -1006,26 +1002,35 @@ elif nav == "customers":
 
     with t1:
         with st.form("c_add", clear_on_submit=True):
-            c1, c2, c3, c4 = st.columns(4)
+            c1, c2, c3, c4, c5 = st.columns(5)
             code = c1.text_input("الرمز", value=f"CL-{conn.execute('SELECT COUNT(*) FROM customers').fetchone()[0]+1:03d}")
             name = c2.text_input("الاسم")
             phone = c3.text_input("الجوال")
             sector = c4.selectbox("القطاع", ["حكومي", "خاص", "متقاعد"])
-            c5, c6, c7, c8, c9 = st.columns(5)
-            sal = c5.number_input("الراتب", min_value=0.0, step=500.0)
-            inst = c6.number_input("الأقساط", min_value=0.0, step=200.0)
-            obl = c7.number_input("التزامات أخرى", min_value=0.0, step=200.0)
-            debt = c8.number_input("إجمالي الدين", min_value=0.0, step=1000.0)
-            paid = c9.number_input("المدفوع", min_value=0.0, step=500.0)
-            c10, c11 = st.columns([1, 3])
-            simah = c10.selectbox("سمة", ["منتظم", "متأخر بسيط", "متعثر"])
-            notes = c11.text_input("ملاحظات")
+            entry_dt = c5.date_input("تاريخ العملية / الإضافة", value=date.today())
+            c6, c7, c8, c9, c10 = st.columns(5)
+            sal = c6.number_input("الراتب", min_value=0.0, step=500.0)
+            inst = c7.number_input("الأقساط", min_value=0.0, step=200.0)
+            obl = c8.number_input("التزامات أخرى", min_value=0.0, step=200.0)
+            debt = c9.number_input("إجمالي الدين", min_value=0.0, step=1000.0)
+            paid = c10.number_input("المدفوع", min_value=0.0, step=500.0)
+            c11, c12 = st.columns([1, 3])
+            simah = c11.selectbox("سمة", ["منتظم", "متأخر بسيط", "متعثر"])
+            notes = c12.text_input("ملاحظات")
             if st.form_submit_button("حفظ العميل") and name.strip():
                 try:
+                    dt_iso = entry_dt.isoformat()
                     conn.execute(
-                        "INSERT INTO customers (code, name, phone, sector, salary, installments, obligations, simah, total_debt, paid_amount, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                        (code.strip(), name.strip(), phone.strip(), sector, sal, inst, obl, simah, debt, paid, notes.strip()),
+                        "INSERT INTO customers (code, name, phone, sector, salary, installments, obligations, simah, total_debt, paid_amount, entry_date, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (code.strip(), name.strip(), phone.strip(), sector, sal, inst, obl, simah, debt, paid, dt_iso, notes.strip()),
                     )
+                    if paid > 0:
+                        conn.execute(
+                            """INSERT INTO customer_profits
+                               (customer_code, customer_name, tx_ref, realized_date, profit_amount, collected_amount, notes, created_by)
+                               VALUES (?,?,?,?,?,?,?,?)""",
+                            (code.strip(), name.strip(), f"INIT-{code.strip()}", dt_iso, round(float(paid), 2), float(paid), "رصيد مدفوع عند إضافة العميل", user["username"]),
+                        )
                     conn.commit()
                     st.rerun()
                 except sqlite3.IntegrityError as e:
@@ -1045,28 +1050,33 @@ elif nav == "customers":
             row = df_c[df_c["id"] == cid].iloc[0]
             sectors = ["حكومي", "خاص", "متقاعد"]
             simahs = ["منتظم", "متأخر بسيط", "متعثر"]
+            try:
+                ed_default = date.fromisoformat(str(row["entry_date"])) if row["entry_date"] else date.today()
+            except ValueError:
+                ed_default = date.today()
             with st.form("c_upd"):
-                c1, c2, c3, c4 = st.columns(4)
+                c1, c2, c3, c4, c5 = st.columns(5)
                 code_e = c1.text_input("الرمز", value=str(row["code"]))
                 name_e = c2.text_input("الاسم", value=str(row["name"]))
                 phone_e = c3.text_input("الجوال", value=str(row["phone"]))
                 sector_e = c4.selectbox("القطاع", sectors, index=sectors.index(str(row["sector"])) if str(row["sector"]) in sectors else 0)
-                c5, c6, c7, c8, c9 = st.columns(5)
-                sal_e = c5.number_input("الراتب", min_value=0.0, value=float(row["salary"]), step=500.0)
-                inst_e = c6.number_input("الأقساط", min_value=0.0, value=float(row["installments"]), step=200.0)
-                obl_e = c7.number_input("التزامات أخرى", min_value=0.0, value=float(row["obligations"]), step=200.0)
-                debt_e = c8.number_input("إجمالي الدين", min_value=0.0, value=float(row["total_debt"]), step=1000.0)
-                paid_e = c9.number_input("المدفوع", min_value=0.0, value=float(row["paid_amount"]), step=500.0)
-                c10, c11 = st.columns([1, 3])
-                simah_e = c10.selectbox("سمة", simahs, index=simahs.index(str(row["simah"])) if str(row["simah"]) in simahs else 0)
-                notes_e = c11.text_input("ملاحظات", value=str(row["notes"] or ""))
+                entry_dt_e = c5.date_input("التاريخ", value=ed_default)
+                c6, c7, c8, c9, c10 = st.columns(5)
+                sal_e = c6.number_input("الراتب", min_value=0.0, value=float(row["salary"]), step=500.0)
+                inst_e = c7.number_input("الأقساط", min_value=0.0, value=float(row["installments"]), step=200.0)
+                obl_e = c8.number_input("التزامات أخرى", min_value=0.0, value=float(row["obligations"]), step=200.0)
+                debt_e = c9.number_input("إجمالي الدين", min_value=0.0, value=float(row["total_debt"]), step=1000.0)
+                paid_e = c10.number_input("المدفوع", min_value=0.0, value=float(row["paid_amount"]), step=500.0)
+                c11, c12 = st.columns([1, 3])
+                simah_e = c11.selectbox("سمة", simahs, index=simahs.index(str(row["simah"])) if str(row["simah"]) in simahs else 0)
+                notes_e = c12.text_input("ملاحظات", value=str(row["notes"] or ""))
                 if st.form_submit_button("تحديث بيانات العميل") and name_e.strip():
                     try:
                         conn.execute(
                             """UPDATE customers
-                               SET code=?, name=?, phone=?, sector=?, salary=?, installments=?, obligations=?, simah=?, total_debt=?, paid_amount=?, notes=?
+                               SET code=?, name=?, phone=?, sector=?, salary=?, installments=?, obligations=?, simah=?, total_debt=?, paid_amount=?, entry_date=?, notes=?
                                WHERE id=?""",
-                            (code_e.strip(), name_e.strip(), phone_e.strip(), sector_e, sal_e, inst_e, obl_e, simah_e, debt_e, paid_e, notes_e.strip(), int(cid)),
+                            (code_e.strip(), name_e.strip(), phone_e.strip(), sector_e, sal_e, inst_e, obl_e, simah_e, debt_e, paid_e, entry_dt_e.isoformat(), notes_e.strip(), int(cid)),
                         )
                         conn.commit()
                         st.rerun()
@@ -1108,11 +1118,12 @@ elif nav == "customers":
             )
             crow = df_c[df_c["id"] == cid_p].iloc[0]
             with st.form("c_pay_form", clear_on_submit=True):
-                c1, c2, c3, c4 = st.columns(4)
+                c1, c2, c3, c4, c5 = st.columns(5)
                 tx_ref = c1.text_input("رقم العملية / المرجع", value=f"دفعة-{int(cid_p):03d}-{conn.execute('SELECT COUNT(*) FROM customer_profits').fetchone()[0]+1:03d}")
-                paid_add = c2.number_input("المبلغ المدفوع الجديد", min_value=0.0, value=0.0, step=500.0)
-                profit_pct = c3.number_input("نسبة الربح من المدفوع %", min_value=0.0, max_value=100.0, value=100.0, step=1.0)
-                profit_override = c4.number_input("ربح مباشر (0 = حساب تلقائي من النسبة)", min_value=0.0, value=0.0, step=100.0)
+                tx_date = c2.date_input("تاريخ العملية", value=date.today())
+                paid_add = c3.number_input("المبلغ المدفوع الجديد", min_value=0.0, value=0.0, step=500.0)
+                profit_pct = c4.number_input("نسبة الربح من المدفوع %", min_value=0.0, max_value=100.0, value=100.0, step=1.0)
+                profit_override = c5.number_input("ربح مباشر (0 = تلقائي)", min_value=0.0, value=0.0, step=100.0)
                 notes_p = st.text_input("ملاحظات الدفعة / الربح")
                 if st.form_submit_button("💾 حفظ الدفعة وترحيل الربح للشركاء", use_container_width=True) and paid_add > 0:
                     calc_profit = round(float(profit_override), 2) if profit_override > 0 else round(float(paid_add) * (float(profit_pct) / 100.0), 2)
@@ -1122,7 +1133,7 @@ elif nav == "customers":
                         """INSERT INTO customer_profits
                            (customer_code, customer_name, tx_ref, realized_date, profit_amount, collected_amount, notes, created_by)
                            VALUES (?,?,?,?,?,?,?,?)""",
-                        (str(crow["code"]), str(crow["name"]), tx_ref.strip(), date.today().isoformat(), calc_profit, float(paid_add), notes_p.strip(), user["username"]),
+                        (str(crow["code"]), str(crow["name"]), tx_ref.strip(), tx_date.isoformat(), calc_profit, float(paid_add), notes_p.strip(), user["username"]),
                     )
                     conn.commit()
                     st.success(f"تم تسجيل الدفعة ({paid_add:,.2f} {CURRENCY}) والربح ({calc_profit:,.2f} {CURRENCY}) وتحديث توزيع الشركاء.")
@@ -1142,11 +1153,14 @@ elif nav == "customers":
         m3.metric("إجمالي الحصص الموزعة", f"{tot_shares_all:,.2f} {CURRENCY}")
         m4.metric("صافي مستحق الأرباح", f"{tot_profit_due:,.2f} {CURRENCY}")
 
-        st.markdown("**جدول الربح من المدفوع لكل عميل وموزع على الشركاء (بدون تكرار)**")
+        st.markdown("**جدول الربح من المدفوع لكل عميل (صف واحد لكل عميل)**")
         render_table_ar(df_cust_profit, "لا توجد بيانات ربح للعملاء")
 
-        st.markdown("**ملخص وإجمالي كل شريك**")
+        st.markdown("**ملخص وإجمالي مجموع حصص كل شريك**")
         render_table_ar(df_pt_sum, "لا يوجد شركاء مسجلون")
+
+        with st.expander("عرض تفصيل التوزيع حسب العميل والشريك (مفصّل)"):
+            render_table_ar(df_cust_partner_dist, "لا توجد تفاصيل")
 
         if not df_cust_profit.empty:
             st.download_button(
@@ -1157,10 +1171,9 @@ elif nav == "customers":
             )
 
         report_body = (
-            f"<p><strong>إجمالي المدفوع: {tot_paid_all:,.2f} {CURRENCY} | إجمالي الربح: {tot_prof_all:,.2f} {CURRENCY} | صافي مستحق الأرباح: {tot_profit_due:,.2f} {CURRENCY}</strong></p>"
+            f"<p><strong>إجمالي المدفوع: {tot_paid_all:,.2f} {CURRENCY} | إجمالي الربح: {tot_prof_all:,.2f} {CURRENCY} | إجمالي الحصص: {tot_shares_all:,.2f} {CURRENCY}</strong></p>"
             "<h4>الربح من المدفوع لكل عميل وحصص الشركاء</h4>" + df_to_html_table(df_cust_profit)
-            + "<h4>ملخص وإجمالي كل شريك</h4>" + df_to_html_table(df_pt_sum)
-            + "<h4>تفصيل التوزيع حسب العميل والشريك</h4>" + df_to_html_table(df_cust_partner_dist)
+            + "<h4>ملخص وإجمالي مجموع حصص كل شريك</h4>" + df_to_html_table(df_pt_sum)
         )
         cust_profit_html = render_printable_sheet("تقرير الربح من المدفوع موزع على الشركاء", org, report_body)
         st.download_button(
@@ -1698,17 +1711,18 @@ elif nav == "partners":
     custs = conn.execute("SELECT code, name FROM customers ORDER BY name").fetchall()
     cmap = {f"{c['code']} - {c['name']}": (c["code"], c["name"]) for c in custs}
     with st.form("cp_add", clear_on_submit=True):
-        c1, c2, c3, c4 = st.columns(4)
+        c1, c2, c3, c4, c5 = st.columns(5)
         cpick = c1.selectbox("العميل", list(cmap.keys()) if cmap else ["— لا يوجد عميل —"])
         tx_ref = c2.text_input("رقم العملية", value="عملية-101")
-        p_amt = c3.number_input("الربح المحقق", min_value=0.0, step=500.0)
-        c_amt = c4.number_input("المبلغ المحصل", min_value=0.0, step=500.0)
+        tx_dt = c3.date_input("التاريخ", value=date.today())
+        p_amt = c4.number_input("الربح المحقق", min_value=0.0, step=500.0)
+        c_amt = c5.number_input("المبلغ المحصل", min_value=0.0, step=500.0)
         notes = st.text_input("ملاحظات")
         if st.form_submit_button("حفظ ربح العميل") and cmap and p_amt > 0:
             ccode, cname = cmap[cpick]
             conn.execute(
                 "INSERT INTO customer_profits (customer_code, customer_name, tx_ref, realized_date, profit_amount, collected_amount, notes, created_by) VALUES (?,?,?,?,?,?,?,?)",
-                (ccode, cname, tx_ref.strip(), date.today().isoformat(), p_amt, c_amt, notes.strip(), user["username"]),
+                (ccode, cname, tx_ref.strip(), tx_dt.isoformat(), p_amt, c_amt, notes.strip(), user["username"]),
             )
             conn.commit()
             st.rerun()
@@ -1726,11 +1740,12 @@ elif nav == "partners":
 
     _, df_pt_sum_p, df_dist = build_customer_profit_reports(conn, fallback_profit_pct=100.0)
     if not df_pt_sum_p.empty:
-        st.markdown("**إجمالي وملخص كل شريك**")
+        st.markdown("**إجمالي وملخص مجموع حصص كل شريك**")
         render_table_ar(df_pt_sum_p, "لا يوجد شركاء")
-    if not df_dist.empty:
+    with st.expander("عرض توزيع الأرباح التفصيلي حسب العميل والشريك"):
         render_table_ar(df_dist, "لا يوجد توزيع أرباح")
-        st.download_button("⬇️ تصدير تقرير الشركاء (CSV)", df_dist.to_csv(index=False).encode("utf-8-sig"), "تقرير_الشركاء.csv", "text/csv")
+    if not df_pt_sum_p.empty:
+        st.download_button("⬇️ تصدير ملخص الشركاء (CSV)", df_pt_sum_p.to_csv(index=False).encode("utf-8-sig"), "ملخص_الشركاء.csv", "text/csv")
 
     tot_shares_p = float(df_pt_sum_p["إجمالي الحصص"].sum()) if not df_pt_sum_p.empty else 0.0
     tot_profit_due_p = float(df_pt_sum_p["صافي مستحق الأرباح"].sum()) if not df_pt_sum_p.empty else 0.0
@@ -1738,9 +1753,8 @@ elif nav == "partners":
     print_body = (
         f"<p><strong>إجمالي رؤوس الأموال: {total_capital:,.2f} {CURRENCY} | إجمالي الحصص: {tot_shares_p:,.2f} {CURRENCY} | صافي مستحق الأرباح: {tot_profit_due_p:,.2f} {CURRENCY} | إجمالي الحقوق: {tot_equity_due_p:,.2f} {CURRENCY}</strong></p>"
         "<h4>الشركاء ورؤوس الأموال</h4>" + df_to_html_table(df_pt_view)
-        + "<h4>إجمالي وملخص كل شريك</h4>" + df_to_html_table(df_pt_sum_p)
+        + "<h4>إجمالي وملخص مجموع حصص كل شريك</h4>" + df_to_html_table(df_pt_sum_p)
         + "<h4>أرباح العملاء</h4>" + df_to_html_table(df_cp)
-        + "<h4>توزيع الأرباح على الشركاء</h4>" + df_to_html_table(df_dist)
     )
     components.html(render_printable_sheet("تقرير الشركاء وتوزيع الأرباح", org, print_body), height=460, scrolling=True)
 
