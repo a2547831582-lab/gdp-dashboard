@@ -27,6 +27,12 @@ KIND_AR = {"receipt": "سند قبض", "payment": "سند صرف"}
 STATUS_AR = {"Draft": "مسودة", "Posted": "مرحّل", "Cancelled": "ملغي"}
 PROVIDER_KIND_AR = {"bank": "بنك", "finance": "شركة تمويل"}
 
+CORE_ACCOUNT_CODES = {
+    "1101", "1102", "1103", "1201",
+    "2101", "3100", "3200", "4101",
+    "5101", "5102",
+}
+
 DEFAULT_PARTNERS_SEED = [
     ("متلع سميليل سعود الميزاني المطيري", "", 33.33, 50000.0, 0.0),
     ("سامي علي سويد البديري المطيري", "", 33.33, 50000.0, 0.0),
@@ -1806,8 +1812,117 @@ elif nav == "accounts":
         "code": "رقم الحساب", "name": "اسم الحساب", "acc_type": "النوع",
         "bal_type": "طبيعة الرصيد", "opening_bal": "الرصيد الافتتاحي", "current_balance": "الرصيد الحالي",
     })
-    render_table_ar(df_a_view, "لا توجد حسابات مسجلة")
+
+    search_acc = st.text_input("بحث في شجرة الحسابات (برقم الحساب أو الاسم أو النوع)", key="acc_search")
+    df_a_filtered = df_a_view
+    if search_acc.strip() and not df_a_view.empty:
+        q = search_acc.strip()
+        mask = (
+            df_a_view["رقم الحساب"].astype(str).str.contains(q, case=False, na=False)
+            | df_a_view["اسم الحساب"].astype(str).str.contains(q, case=False, na=False)
+            | df_a_view["النوع"].astype(str).str.contains(q, case=False, na=False)
+        )
+        df_a_filtered = df_a_view[mask]
+
+    render_table_ar(df_a_filtered, "لا توجد حسابات مسجلة")
     st.download_button("⬇️ تصدير شجرة الحسابات (CSV)", df_a_view.to_csv(index=False).encode("utf-8-sig"), "شجرة_الحسابات.csv", "text/csv")
+
+    acc_types = ["أصول", "خصوم", "حقوق ملكية", "إيرادات", "مصروفات"]
+    bal_types = ["مدين", "دائن"]
+
+    acc_add, acc_edit, acc_del = st.tabs(["➕ إضافة حساب", "✏️ تعديل حساب", "🗑️ حذف حساب"])
+
+    with acc_add:
+        with st.form("acc_add_form", clear_on_submit=True):
+            c1, c2, c3, c4, c5 = st.columns(5)
+            code_new = c1.text_input("رقم الحساب", placeholder="مثال: 1104")
+            name_new = c2.text_input("اسم الحساب", placeholder="مثال: عهد وسلف")
+            type_new = c3.selectbox("النوع", acc_types)
+            bal_new = c4.selectbox("طبيعة الرصيد", bal_types, index=0 if type_new in ("أصول", "مصروفات") else 1)
+            open_new = c5.number_input("الرصيد الافتتاحي", min_value=0.0, value=0.0, step=100.0)
+            if st.form_submit_button("💾 حفظ الحساب"):
+                clean_code = code_new.strip()
+                clean_name = name_new.strip()
+                if not clean_code or not clean_name:
+                    st.error("يرجى إدخال رقم الحساب واسم الحساب.")
+                else:
+                    try:
+                        conn.execute(
+                            "INSERT INTO accounts (code, name, acc_type, bal_type, opening_bal) VALUES (?,?,?,?,?)",
+                            (clean_code, clean_name, type_new, bal_new, float(open_new)),
+                        )
+                        conn.commit()
+                        st.success(f"تمت إضافة الحساب {clean_code} - {clean_name}.")
+                        st.rerun()
+                    except sqlite3.IntegrityError:
+                        conn.rollback()
+                        st.error(f"رقم الحساب ({clean_code}) موجود مسبقاً.")
+
+    with acc_edit:
+        if df_a.empty:
+            st.info("لا توجد حسابات للتعديل.")
+        else:
+            acc_codes_list = df_a["code"].tolist()
+            sel_code_e = st.selectbox(
+                "اختر حساباً للتعديل",
+                acc_codes_list,
+                format_func=lambda c: f"{c} — {df_a.loc[df_a['code']==c, 'name'].iloc[0]}",
+                key="acc_edit_sel",
+            )
+            arow = df_a[df_a["code"] == sel_code_e].iloc[0]
+            with st.form("acc_edit_form"):
+                c1, c2, c3, c4, c5 = st.columns(5)
+                c1.text_input("رقم الحساب", value=str(arow["code"]), disabled=True)
+                name_e = c2.text_input("اسم الحساب", value=str(arow["name"]))
+                type_e = c3.selectbox("النوع", acc_types, index=acc_types.index(str(arow["acc_type"])) if str(arow["acc_type"]) in acc_types else 0)
+                bal_e = c4.selectbox("طبيعة الرصيد", bal_types, index=bal_types.index(str(arow["bal_type"])) if str(arow["bal_type"]) in bal_types else 0)
+                open_e = c5.number_input("الرصيد الافتتاحي", min_value=0.0, value=float(arow["opening_bal"]), step=100.0)
+                if st.form_submit_button("💾 تحديث الحساب") and name_e.strip():
+                    conn.execute(
+                        "UPDATE accounts SET name=?, acc_type=?, bal_type=?, opening_bal=? WHERE code=?",
+                        (name_e.strip(), type_e, bal_e, float(open_e), str(sel_code_e)),
+                    )
+                    conn.commit()
+                    st.success(f"تم تحديث الحساب {sel_code_e}.")
+                    st.rerun()
+
+    with acc_del:
+        if df_a.empty:
+            st.info("لا توجد حسابات للحذف.")
+        else:
+            acc_codes_list = df_a["code"].tolist()
+            sel_code_d = st.selectbox(
+                "اختر حساباً للحذف",
+                acc_codes_list,
+                format_func=lambda c: f"{c} — {df_a.loc[df_a['code']==c, 'name'].iloc[0]}",
+                key="acc_del_sel",
+            )
+            arow_d = df_a[df_a["code"] == sel_code_d].iloc[0]
+            jv_cnt = conn.execute(
+                "SELECT COUNT(*) FROM journal_entries WHERE debit_code=? OR credit_code=?",
+                (str(sel_code_d), str(sel_code_d)),
+            ).fetchone()[0]
+            v_cnt = conn.execute(
+                "SELECT COUNT(*) FROM vouchers WHERE acc_code=? OR offset_code=?",
+                (str(sel_code_d), str(sel_code_d)),
+            ).fetchone()[0]
+            pt_cnt = conn.execute(
+                "SELECT COUNT(*) FROM partners WHERE capital_acc_code=? OR draw_acc_code=?",
+                (str(sel_code_d), str(sel_code_d)),
+            ).fetchone()[0]
+
+            if str(sel_code_d) in CORE_ACCOUNT_CODES:
+                st.warning("هذا الحساب أساسي في النظام ولا يمكن حذفه.")
+            elif jv_cnt > 0 or v_cnt > 0 or pt_cnt > 0:
+                st.warning(f"لا يمكن حذف الحساب لارتباطه بـ: {jv_cnt} قيد، {v_cnt} سند، {pt_cnt} شريك.")
+            elif float(arow_d["opening_bal"] or 0.0) != 0.0:
+                st.warning("صفّر الرصيد الافتتاحي للحساب أولاً قبل حذفه.")
+            else:
+                if st.button("تأكيد حذف الحساب", type="primary", key="acc_del_btn"):
+                    conn.execute("DELETE FROM accounts WHERE code=?", (str(sel_code_d),))
+                    conn.commit()
+                    st.success(f"تم حذف الحساب {sel_code_d}.")
+                    st.rerun()
 
 elif nav == "reports":
     rt1, rt2, rt3, rt4 = st.tabs(["⚖️ ميزان المراجعة", "📖 دفتر الأستاذ", "📉 قائمة الدخل (الأرباح والخسائر)", "🏛️ المركز المالي"])
