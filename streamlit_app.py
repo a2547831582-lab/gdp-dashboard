@@ -40,8 +40,8 @@ BANKS_SEED = [
 ]
 
 FINANCE_SEED = [
-    ("إمكان (Emkan)", "التمويل الشخصي الفوري", 0.45, 0.3333, 4000.0, 7.90, 60, 1.0, 5000.0, 250000.0),
-    ("جيني (Jeeny)", "تمويل شخصي مرن", 0.45, 0.3333, 4000.0, 8.40, 48, 1.0, 5000.0, 150000.0),
+    ("إمكان (Emkan)", "التمويل الشخصي الفوري", 0.45, 0.3333, 4000.0, 7.90, 60, 1.0, 5000.0, 2500000.0),
+    ("جيني (Jeeny)", "تمويل شخصي مرن", 0.45, 0.3333, 4000.0, 8.40, 48, 1.0, 5000.0, 1500000.0),
     ("تمويل الأولى", "التورق الشخصي", 0.45, 0.3333, 5000.0, 7.95, 48, 1.0, 5000.0, 300000.0),
     ("سلفة للتمويل", "تمويل ميسر", 0.45, 0.3333, 4000.0, 8.90, 36, 1.0, 5000.0, 100000.0),
 ]
@@ -118,7 +118,7 @@ def ensure_partner_account(conn: sqlite3.Connection, partner_id: int, partner_na
     row = conn.execute("SELECT capital_acc_code FROM partners WHERE id = ?", (int(partner_id),)).fetchone()
     old_code = row["capital_acc_code"] if row else None
     code = old_code if old_code and str(old_code) != "3100" else f"31{int(partner_id):02d}"
-    acc_name = f"رأس مال الشريك - {partner_name.strip()}"
+    acc_name = f"رأس مال الشريك - {str(partner_name).strip()}"
     exists = conn.execute("SELECT code FROM accounts WHERE code = ?", (code,)).fetchone()
     if exists:
         conn.execute("UPDATE accounts SET name = ?, acc_type = 'حقوق ملكية', bal_type = 'دائن' WHERE code = ?", (acc_name, code))
@@ -131,37 +131,67 @@ def ensure_partner_account(conn: sqlite3.Connection, partner_id: int, partner_na
     return code
 
 
-def sync_partner_capital_journal(conn: sqlite3.Connection, partner_id: int, debit_acc_code: str, username: str) -> None:
+def sync_partner_capital_journal(
+    conn: sqlite3.Connection,
+    partner_id: int,
+    debit_acc_code: str = "1102",
+    username: str = "system",
+) -> None:
     p = conn.execute("SELECT * FROM partners WHERE id = ?", (int(partner_id),)).fetchone()
     if not p:
         return
     cap = float(p["capital"] or 0.0)
     cap_acc = ensure_partner_account(conn, int(partner_id), str(p["name"]))
-    existing = conn.execute("SELECT id, debit_code FROM journal_entries WHERE source_partner_id = ?", (int(partner_id),)).fetchone()
+    existing = conn.execute(
+        "SELECT id, debit_code FROM journal_entries WHERE source_partner_id = ? ORDER BY id ASC LIMIT 1",
+        (int(partner_id),),
+    ).fetchone()
     jv_no = f"قيد-شريك-{int(partner_id):03d}"
     desc = f"إثبات رأس مال الشريك: {p['name']}"
+    dr_code = str(debit_acc_code or (existing["debit_code"] if existing else "") or "1102").strip()
 
     if cap > 0:
         if existing:
-            dr_code = debit_acc_code or existing["debit_code"] or "1102"
             conn.execute(
                 """UPDATE journal_entries
                    SET jv_no=?, debit_code=?, credit_code=?, amount=?, description=?, status='Posted'
                    WHERE id=?""",
                 (jv_no, dr_code, cap_acc, cap, desc, int(existing["id"])),
             )
-        else:
             conn.execute(
-                """INSERT INTO journal_entries
-                   (jv_no, j_date, debit_code, credit_code, amount, description, source_type, source_partner_id, status, created_by)
-                   VALUES (?,?,?,?,?,?,'partner_capital',?,'Posted',?)""",
-                (jv_no, date.today().isoformat(), debit_acc_code or "1102", cap_acc, cap, desc, int(partner_id), username),
+                "DELETE FROM journal_entries WHERE source_partner_id = ? AND id != ?",
+                (int(partner_id), int(existing["id"])),
             )
+        else:
+            # في حال وجود قيد بنفس رقم القيد من ترحيل سابق دون source_partner_id
+            conflict = conn.execute("SELECT id FROM journal_entries WHERE jv_no = ?", (jv_no,)).fetchone()
+            if conflict:
+                conn.execute(
+                    """UPDATE journal_entries
+                       SET j_date=?, debit_code=?, credit_code=?, amount=?, description=?, source_type='partner_capital', source_partner_id=?, status='Posted', created_by=?
+                       WHERE id=?""",
+                    (date.today().isoformat(), dr_code, cap_acc, cap, desc, int(partner_id), str(username), int(conflict["id"])),
+                )
+            else:
+                conn.execute(
+                    """INSERT INTO journal_entries
+                       (jv_no, j_date, debit_code, credit_code, amount, description, source_type, source_partner_id, status, created_by)
+                       VALUES (?,?,?,?,?,?,'partner_capital',?,'Posted',?)""",
+                    (jv_no, date.today().isoformat(), dr_code, cap_acc, cap, desc, int(partner_id), str(username)),
+                )
     else:
         conn.execute("DELETE FROM journal_entries WHERE source_partner_id = ?", (int(partner_id),))
 
 
-def sync_all_partners_capital(conn: sqlite3.Connection, default_debit_acc: str = "1102", username: str = "system", force_update: bool = False) -> int:
+def sync_all_partners_capital(
+    conn: sqlite3.Connection,
+    debit_acc_code: str = "1102",
+    username: str = "system",
+    force_update: bool = False,
+    *,
+    default_debit_acc: str | None = None,
+) -> int:
+    effective_dr = str(debit_acc_code or default_debit_acc or "1102").strip()
     partners = conn.execute("SELECT id, capital FROM partners ORDER BY id").fetchall()
     synced = 0
     for p in partners:
@@ -169,8 +199,10 @@ def sync_all_partners_capital(conn: sqlite3.Connection, default_debit_acc: str =
         cap = float(p["capital"] or 0.0)
         has_jv = conn.execute("SELECT id FROM journal_entries WHERE source_partner_id = ?", (pid,)).fetchone() is not None
         if cap > 0 and (force_update or not has_jv):
-            sync_partner_capital_journal(conn, pid, default_debit_acc, username)
+            sync_partner_capital_journal(conn, pid, effective_dr, str(username))
             synced += 1
+        elif cap <= 0 and has_jv:
+            conn.execute("DELETE FROM journal_entries WHERE source_partner_id = ?", (pid,))
     return synced
 
 
@@ -377,7 +409,7 @@ def init_db(conn: sqlite3.Connection) -> None:
                 row,
             )
 
-    sync_all_partners_capital(conn, default_debit_acc="1102", username="system", force_update=False)
+    sync_all_partners_capital(conn, debit_acc_code="1102", username="system", force_update=False)
     conn.commit()
 
 
@@ -1755,13 +1787,13 @@ elif nav == "partners":
     total_capital = float(df_pt["capital"].sum()) if not df_pt.empty else 0.0
 
     accs_cash = conn.execute("SELECT code, name FROM accounts WHERE code IN ('1101','1102','1103') ORDER BY code").fetchall()
-    cash_opts = {f"{a['code']} - {a['name']}": a["code"] for a in accs_cash}
+    cash_opts = {f"{a['code']} - {a['name']}": a["code"] for a in accs_cash} or {"1102 - البنك الرئيسي": "1102"}
 
     col_sync1, col_sync2, col_sync3 = st.columns([2, 2, 1])
-    sync_dr = cash_opts[col_sync1.selectbox("حساب إيداع/مزامنة رأس المال", list(cash_opts.keys()), index=1, key="sync_cap_dr")]
+    sync_dr = cash_opts[col_sync1.selectbox("حساب إيداع/مزامنة رأس المال", list(cash_opts.keys()), index=min(1, len(cash_opts) - 1), key="sync_cap_dr")]
     col_sync2.metric("إجمالي رؤوس أموال الشركاء", f"{total_capital:,.2f} {CURRENCY}")
     if col_sync3.button("🔄 مزامنة وترحيل رؤوس الأموال", use_container_width=True):
-        cnt = sync_all_partners_capital(conn, debit_acc_code=sync_dr, username=user["username"], force_update=True)
+        cnt = sync_all_partners_capital(conn, debit_acc_code=str(sync_dr), username=str(user["username"]), force_update=True)
         conn.commit()
         st.success(f"تمت مزامنة وترحيل {cnt} قيد رأس مال.")
         st.rerun()
@@ -1790,7 +1822,7 @@ elif nav == "partners":
                     "INSERT INTO partners (name, phone, share_pct, capital, withdrawn) VALUES (?,?,?,?,?)",
                     (pname.strip(), pphone.strip(), float(pshare), float(pcap), float(pwith)),
                 )
-                sync_partner_capital_journal(conn, int(cur.lastrowid), cash_dr, user["username"])
+                sync_partner_capital_journal(conn, int(cur.lastrowid), str(cash_dr), str(user["username"]))
                 conn.commit()
                 st.rerun()
 
@@ -1807,13 +1839,13 @@ elif nav == "partners":
                 pshare = c3.number_input("النسبة %", min_value=0.0, max_value=100.0, value=float(prow["share_pct"]), step=0.01)
                 pcap = c4.number_input("رأس المال", min_value=0.0, value=float(prow["capital"]), step=1000.0)
                 pwith = c5.number_input("المسحوبات", min_value=0.0, value=float(prow["withdrawn"]), step=500.0)
-                cash_dr = cash_opts[c6.selectbox("حساب إيداع رأس المال", list(cash_opts.keys()), index=1)]
+                cash_dr = cash_opts[c6.selectbox("حساب إيداع رأس المال", list(cash_opts.keys()), index=min(1, len(cash_opts) - 1))]
                 if st.form_submit_button("تحديث بيانات الشريك") and pname.strip():
                     conn.execute(
                         "UPDATE partners SET name=?, phone=?, share_pct=?, capital=?, withdrawn=? WHERE id=?",
                         (pname.strip(), pphone.strip(), float(pshare), float(pcap), float(pwith), int(pid)),
                     )
-                    sync_partner_capital_journal(conn, int(pid), cash_dr, user["username"])
+                    sync_partner_capital_journal(conn, int(pid), str(cash_dr), str(user["username"]))
                     conn.commit()
                     st.rerun()
 
