@@ -927,32 +927,82 @@ def apply_style() -> None:
                 font-variant-numeric: tabular-nums;
             }
             .stApp {
-                background: #F7F5F0;
-                color: #0B2239;
+                background: #EEF2F7;
+                color: #0F2942;
             }
             [data-testid="stSidebar"] {
-                background: #FFFFFF;
-                border-left: 3px solid #B68D2C;
+                background: linear-gradient(180deg, #0D263E 0%, #081828 100%);
+                border-left: 1px solid #1E3A5F;
+            }
+            [data-testid="stSidebar"] * {
+                color: #E2E8F0 !important;
+            }
+            [data-testid="stSidebar"] .stRadio > div > label {
+                background: rgba(255, 255, 255, 0.04);
+                border: 1px solid rgba(255, 255, 255, 0.08);
+                border-radius: 8px;
+                padding: 8px 12px;
+                margin-bottom: 4px;
+                transition: all 0.15s ease;
+            }
+            [data-testid="stSidebar"] .stRadio > div > label:hover {
+                background: rgba(24, 154, 180, 0.22);
+                border-color: #38BDF8;
             }
             .hdr {
-                background: linear-gradient(180deg, #0F2942 0%, #091B2E 100%);
+                background: #FFFFFF;
+                color: #0F2942;
+                padding: 14px 20px;
+                border-radius: 10px;
+                border: 1px solid #CBD5E1;
+                border-right: 5px solid #0F2942;
+                box-shadow: 0 2px 8px rgba(15, 41, 66, 0.06);
+                margin-bottom: 14px;
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                gap: 12px;
+            }
+            .kpi-row {
+                display: grid;
+                grid-template-columns: repeat(4, minmax(170px, 1fr));
+                gap: 12px;
+                margin: 8px 0 16px;
+            }
+            .kpi-card {
+                border-radius: 12px;
+                padding: 16px 18px;
                 color: #FFFFFF;
-                padding: 15px 22px;
-                border-radius: 3px;
-                border-top: 2px solid #D4AF37;
-                border-bottom: 3px solid #B68D2C;
-                box-shadow: 0 2px 6px rgba(11, 34, 57, 0.12);
-                margin-bottom: 16px;
+                box-shadow: 0 4px 12px rgba(15, 41, 66, 0.10);
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                gap: 10px;
+            }
+            .kpi-teal { background: linear-gradient(135deg, #0D9488 0%, #0F766E 100%); }
+            .kpi-blue { background: linear-gradient(135deg, #0284C7 0%, #0369A1 100%); }
+            .kpi-navy { background: linear-gradient(135deg, #1E3A8A 0%, #172554 100%); }
+            .kpi-indigo { background: linear-gradient(135deg, #4F46E5 0%, #3730A3 100%); }
+            .kpi-label { font-size: 13px; opacity: 0.92; font-weight: 500; }
+            .kpi-val { font-size: 21px; font-weight: 700; margin-top: 4px; }
+            .kpi-ico { font-size: 28px; opacity: 0.9; }
+            .panel-card {
+                background: #FFFFFF;
+                border: 1px solid #CBD5E1;
+                border-radius: 12px;
+                padding: 16px 18px;
+                box-shadow: 0 2px 8px rgba(15, 41, 66, 0.05);
+                margin-bottom: 14px;
             }
             .box {
                 background: #FFFFFF;
                 color: #0F172A;
-                border: 1px solid #C8B88A;
-                border-top: 3px solid #0F2942;
-                border-radius: 3px;
+                border: 1px solid #CBD5E1;
+                border-top: 4px solid #0F2942;
+                border-radius: 10px;
                 padding: 16px 18px;
                 margin-top: 10px;
-                box-shadow: 0 1px 3px rgba(11, 34, 57, 0.06);
+                box-shadow: 0 2px 6px rgba(15, 41, 66, 0.05);
             }
             .kpi-grid {
                 display: grid;
@@ -961,45 +1011,54 @@ def apply_style() -> None:
                 margin: 10px 0 14px;
             }
             .kpi {
-                background: #FAF8F3;
-                border: 1px solid #D6C9A6;
-                border-right: 3px solid #B68D2C;
-                border-radius: 2px;
+                background: #F8FAFC;
+                border: 1px solid #CBD5E1;
+                border-right: 4px solid #0284C7;
+                border-radius: 8px;
                 padding: 10px 12px;
             }
             .empty-box {
                 background: #FFFFFF;
-                border: 1px dashed #B68D2C;
-                border-radius: 3px;
-                padding: 16px;
+                border: 1px dashed #94A3B8;
+                border-radius: 10px;
+                padding: 18px;
                 text-align: center;
-                color: #5A6776;
+                color: #64748B;
                 font-weight: 600;
             }
             [data-testid="stMetric"] {
                 background: #FFFFFF;
-                border: 1px solid #D6C9A6;
-                border-top: 3px solid #0F2942;
-                border-radius: 3px;
-                padding: 10px 14px;
+                border: 1px solid #CBD5E1;
+                border-top: 3px solid #0284C7;
+                border-radius: 10px;
+                padding: 12px 14px;
+                box-shadow: 0 1px 4px rgba(15, 41, 66, 0.05);
             }
             [data-testid="stForm"] {
                 background: #FFFFFF;
-                border: 1px solid #D6C9A6;
-                border-radius: 3px;
-                padding: 14px 16px;
+                border: 1px solid #CBD5E1;
+                border-radius: 10px;
+                padding: 16px 18px;
+                box-shadow: 0 1px 4px rgba(15, 41, 66, 0.05);
+            }
+            .stTabs [data-baseweb="tab-list"] {
+                gap: 6px;
+                background: #FFFFFF;
+                padding: 6px;
+                border-radius: 10px;
+                border: 1px solid #CBD5E1;
             }
             .stTabs [data-baseweb="tab"] {
+                border-radius: 7px;
                 font-weight: 600;
-                border-radius: 2px 2px 0 0;
+                padding: 8px 14px;
             }
             .stTabs [aria-selected="true"] {
-                border-bottom: 3px solid #B68D2C !important;
-                color: #0F2942 !important;
+                background: #0F2942 !important;
+                color: #FFFFFF !important;
             }
             .stButton > button, .stDownloadButton > button {
-                border-radius: 2px;
-                border: 1px solid #0F2942;
+                border-radius: 8px;
                 font-weight: 600;
             }
             @media print {
@@ -1272,7 +1331,7 @@ NAV = [
 with st.sidebar:
     logo_uri = get_logo_data_uri(org)
     if logo_uri:
-        st.image(logo_uri, width=130)
+        st.image(logo_uri, width=120)
     st.markdown(f"### 🏛️ {org['name']}")
     nav = st.radio("القائمة", [k for k, _ in NAV], format_func=lambda k: dict(NAV)[k])
     if st.button("🚪 تسجيل الخروج", use_container_width=True):
@@ -1280,21 +1339,107 @@ with st.sidebar:
         st.rerun()
 
 bals = compute_balances(conn)
-st.markdown(f'<div class="hdr"><h3 style="margin:0;">{html.escape(dict(NAV)[nav])}</h3></div>', unsafe_allow_html=True)
+st.markdown(
+    f'<div class="hdr"><h3 style="margin:0;">{html.escape(dict(NAV)[nav])}</h3><span style="font-size:12px;color:#64748B;">{html.escape(org["name"])}</span></div>',
+    unsafe_allow_html=True,
+)
 
 if nav == "dashboard":
     rev = sum(b for k, b in bals.items() if k.startswith("4"))
     exp = sum(b for k, b in bals.items() if k.startswith("5"))
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("الصندوق (1101)", f"{bals.get('1101', 0):,.2f} {CURRENCY}")
-    c2.metric("البنك (1102)", f"{bals.get('1102', 0):,.2f} {CURRENCY}")
-    c3.metric("الشبكة / نقاط البيع (1103)", f"{bals.get('1103', 0):,.2f} {CURRENCY}")
-    c4.metric("صافي الربح", f"{rev - exp:,.2f} {CURRENCY}")
+    assets_tot = sum(b for k, b in bals.items() if k.startswith("1"))
+
+    top_f1, top_f2, top_f3 = st.columns([3, 1.2, 1.2])
+    dash_q = top_f1.text_input("بحث سريع في الحركات والعملاء", placeholder="ابحث باسم عميل أو رقم قيد...", key="dash_search")
+    d_from = top_f2.date_input("من تاريخ", value=date(date.today().year, 1, 1), key="dash_from")
+    d_to = top_f3.date_input("إلى تاريخ", value=date.today(), key="dash_to")
+
+    st.markdown(
+        f"""
+        <div class="kpi-row">
+            <div class="kpi-card kpi-teal">
+                <div><div class="kpi-label">الصندوق (1101)</div><div class="kpi-val">{bals.get('1101', 0):,.2f} {CURRENCY}</div></div>
+                <div class="kpi-ico">👛</div>
+            </div>
+            <div class="kpi-card kpi-blue">
+                <div><div class="kpi-label">البنك (1102)</div><div class="kpi-val">{bals.get('1102', 0):,.2f} {CURRENCY}</div></div>
+                <div class="kpi-ico">🏦</div>
+            </div>
+            <div class="kpi-card kpi-navy">
+                <div><div class="kpi-label">الشبكة / نقاط البيع (1103)</div><div class="kpi-val">{bals.get('1103', 0):,.2f} {CURRENCY}</div></div>
+                <div class="kpi-ico">💳</div>
+            </div>
+            <div class="kpi-card kpi-indigo">
+                <div><div class="kpi-label">صافي الربح</div><div class="kpi-val">{rev - exp:,.2f} {CURRENCY}</div></div>
+                <div class="kpi-ico">📈</div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    ch1, ch2 = st.columns([1.35, 1])
+    with ch1:
+        st.markdown('<div class="panel-card">', unsafe_allow_html=True)
+        st.subheader("📊 الأرباح والخسائر (الإيرادات مقابل المصروفات)")
+        df_jv_m = pd.read_sql_query(
+            "SELECT j_date, debit_code, credit_code, amount FROM journal_entries WHERE status='Posted' AND j_date BETWEEN ? AND ?",
+            conn,
+            params=(d_from.isoformat(), d_to.isoformat()),
+        )
+        if df_jv_m.empty:
+            st.caption("لا توجد حركات مرحلة في الفترة المحددة — عرض ملخص الفترة الحالي.")
+            df_bar = pd.DataFrame({"الإيرادات": [rev], "المصروفات": [exp]}, index=["الفترة"])
+        else:
+            df_jv_m["month"] = df_jv_m["j_date"].astype(str).str.slice(0, 7)
+            months_sorted = sorted(df_jv_m["month"].unique())
+            bar_rows = []
+            for m in months_sorted:
+                sub = df_jv_m[df_jv_m["month"] == m]
+                m_rev = float(sub[sub["credit_code"].astype(str).str.startswith("4")]["amount"].sum())
+                m_exp = float(sub[sub["debit_code"].astype(str).str.startswith("5")]["amount"].sum())
+                bar_rows.append({"الشهر": m, "الإيرادات": m_rev, "المصروفات": m_exp})
+            df_bar = pd.DataFrame(bar_rows).set_index("الشهر")
+        st.bar_chart(df_bar, height=240)
+        st.markdown("</div>", unsafe_allow_html=True)
+
+    with ch2:
+        st.markdown('<div class="panel-card">', unsafe_allow_html=True)
+        st.subheader("⚖️ توزيع الأصول والسيولة")
+        cash_pos = max(0.0, bals.get("1101", 0.0))
+        bank_pos = max(0.0, bals.get("1102", 0.0))
+        pos_pos = max(0.0, bals.get("1103", 0.0))
+        rec_pos = max(0.0, bals.get("1201", 0.0))
+        donut_html = f"""
+        <div style="display:flex;align-items:center;justify-content:space-around;gap:16px;padding:12px 0;font-family:'IBM Plex Sans Arabic',sans-serif;" dir="rtl">
+            <div style="position:relative;width:168px;height:168px;border-radius:50%;background:conic-gradient(#0284C7 0% 35%,#0D9488 35% 60%,#F59E0B 60% 82%,#6366F1 82% 100%);display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+                <div style="width:112px;height:112px;border-radius:50%;background:#FFFFFF;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;">
+                    <span style="font-size:11px;color:#64748B;">إجمالي الأصول</span>
+                    <strong style="font-size:14px;color:#0F2942;">{assets_tot:,.0f}</strong>
+                    <span style="font-size:10px;color:#64748B;">{CURRENCY}</span>
+                </div>
+            </div>
+            <div style="font-size:13px;line-height:2.0;color:#0F2942;">
+                <div><span style="color:#0D9488;">●</span> الصندوق: <strong>{cash_pos:,.2f}</strong></div>
+                <div><span style="color:#0284C7;">●</span> البنك: <strong>{bank_pos:,.2f}</strong></div>
+                <div><span style="color:#F59E0B;">●</span> الشبكة: <strong>{pos_pos:,.2f}</strong></div>
+                <div><span style="color:#6366F1;">●</span> ذمم العملاء: <strong>{rec_pos:,.2f}</strong></div>
+            </div>
+        </div>
+        """
+        components.html(donut_html, height=230)
+        st.markdown("</div>", unsafe_allow_html=True)
 
     st.divider()
     st.subheader("📊 تقرير الربح من المدفوع موزع على الشركاء")
     dash_pct = st.number_input("نسبة الربح التقديري من المدفوع (عند عدم تسجيل ربح صريح %)", min_value=0.0, max_value=100.0, value=100.0, step=1.0, key="dash_profit_pct")
     df_cust_d, df_pt_sum_d, _ = build_customer_profit_reports(conn, fallback_profit_pct=float(dash_pct))
+    if dash_q.strip() and not df_cust_d.empty:
+        q = dash_q.strip()
+        df_cust_d = df_cust_d[
+            df_cust_d["العميل"].astype(str).str.contains(q, case=False, na=False)
+            | df_cust_d["الرمز"].astype(str).str.contains(q, case=False, na=False)
+        ]
     render_table_ar(df_cust_d, "لا توجد بيانات ربح للعملاء")
     if not df_pt_sum_d.empty:
         st.markdown("**ملخص وإجمالي مجموع حصص كل شريك**")
