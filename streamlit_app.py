@@ -27,6 +27,12 @@ KIND_AR = {"receipt": "سند قبض", "payment": "سند صرف"}
 STATUS_AR = {"Draft": "مسودة", "Posted": "مرحّل", "Cancelled": "ملغي"}
 PROVIDER_KIND_AR = {"bank": "بنك", "finance": "شركة تمويل"}
 
+DEFAULT_PARTNERS_SEED = [
+    ("متلع سميليل سعود الميزاني المطيري", "", 33.33, 50000.0, 0.0),
+    ("سامي علي سويد البديري المطيري", "", 33.33, 50000.0, 0.0),
+    ("عبد الله حمد عبد العالي الجش المطيري", "", 33.34, 50000.0, 0.0),
+]
+
 BANKS_SEED = [
     ("مصرف الراجحي", "التمويل الشخصي", 0.45, 0.3333, 4000.0, 4.25, 60, 1.0, 5000.0, 2000000.0),
     ("البنك الأهلي السعودي (SNB)", "التمويل الشخصي المرابح", 0.45, 0.3333, 5000.0, 4.45, 60, 1.0, 5000.0, 2500000.0),
@@ -42,7 +48,7 @@ BANKS_SEED = [
 FINANCE_SEED = [
     ("إمكان (Emkan)", "التمويل الشخصي الفوري", 0.45, 0.3333, 4000.0, 7.90, 60, 1.0, 5000.0, 2500000.0),
     ("جيني (Jeeny)", "تمويل شخصي مرن", 0.45, 0.3333, 4000.0, 8.40, 48, 1.0, 5000.0, 1500000.0),
-    ("تمويل الأولى", "التورق الشخصي", 0.45, 0.3333, 5000.0, 7.95, 48, 1.0, 5000.0, 300000.0),
+    ("تمويل الأولى", "التورق الشخصي", 0.45, 0.3333, 5000.0, 7.95, 48, 1.0, 5000.0, 3000000.0),
     ("سلفة للتمويل", "تمويل ميسر", 0.45, 0.3333, 4000.0, 8.90, 36, 1.0, 5000.0, 100000.0),
 ]
 
@@ -53,6 +59,7 @@ COA_SEED = [
     ("1201", "ذمم العملاء", "أصول", "مدين", 0.0),
     ("2101", "التزامات وجهات تمويلية", "خصوم", "دائن", 0.0),
     ("3100", "رأس المال", "حقوق ملكية", "دائن", 0.0),
+    ("3200", "مسحوبات الشركاء", "حقوق ملكية", "مدين", 0.0),
     ("4101", "إيرادات التحصيل والتسوية", "إيرادات", "دائن", 0.0),
     ("5101", "مصروفات رواتب وعمولات", "مصروفات", "مدين", 0.0),
     ("5102", "مصروفات تشغيل وإيجار", "مصروفات", "مدين", 0.0),
@@ -114,21 +121,42 @@ def get_conn(db_path: str) -> sqlite3.Connection:
     return conn
 
 
-def ensure_partner_account(conn: sqlite3.Connection, partner_id: int, partner_name: str) -> str:
-    row = conn.execute("SELECT capital_acc_code FROM partners WHERE id = ?", (int(partner_id),)).fetchone()
-    old_code = row["capital_acc_code"] if row else None
-    code = old_code if old_code and str(old_code) != "3100" else f"31{int(partner_id):02d}"
-    acc_name = f"رأس مال الشريك - {str(partner_name).strip()}"
-    exists = conn.execute("SELECT code FROM accounts WHERE code = ?", (code,)).fetchone()
-    if exists:
-        conn.execute("UPDATE accounts SET name = ?, acc_type = 'حقوق ملكية', bal_type = 'دائن' WHERE code = ?", (acc_name, code))
+def ensure_partner_accounts(conn: sqlite3.Connection, partner_id: int, partner_name: str) -> tuple[str, str]:
+    row = conn.execute(
+        "SELECT capital_acc_code, draw_acc_code FROM partners WHERE id = ?",
+        (int(partner_id),),
+    ).fetchone()
+    old_cap = row["capital_acc_code"] if row else None
+    old_draw = row["draw_acc_code"] if row else None
+
+    cap_code = old_cap if old_cap and str(old_cap) != "3100" else f"31{int(partner_id):02d}"
+    draw_code = old_draw if old_draw and str(old_draw) != "3200" else f"32{int(partner_id):02d}"
+
+    clean_name = str(partner_name).strip()
+    cap_name = f"رأس مال الشريك - {clean_name}"
+    draw_name = f"مسحوبات الشريك - {clean_name}"
+
+    if conn.execute("SELECT code FROM accounts WHERE code = ?", (cap_code,)).fetchone():
+        conn.execute("UPDATE accounts SET name=?, acc_type='حقوق ملكية', bal_type='دائن' WHERE code=?", (cap_name, cap_code))
     else:
         conn.execute(
             "INSERT INTO accounts (code, name, acc_type, bal_type, opening_bal) VALUES (?, ?, 'حقوق ملكية', 'دائن', 0.0)",
-            (code, acc_name),
+            (cap_code, cap_name),
         )
-    conn.execute("UPDATE partners SET capital_acc_code = ? WHERE id = ?", (code, int(partner_id)))
-    return code
+
+    if conn.execute("SELECT code FROM accounts WHERE code = ?", (draw_code,)).fetchone():
+        conn.execute("UPDATE accounts SET name=?, acc_type='حقوق ملكية', bal_type='مدين' WHERE code=?", (draw_name, draw_code))
+    else:
+        conn.execute(
+            "INSERT INTO accounts (code, name, acc_type, bal_type, opening_bal) VALUES (?, ?, 'حقوق ملكية', 'مدين', 0.0)",
+            (draw_code, draw_name),
+        )
+
+    conn.execute(
+        "UPDATE partners SET capital_acc_code = ?, draw_acc_code = ? WHERE id = ?",
+        (cap_code, draw_code, int(partner_id)),
+    )
+    return cap_code, draw_code
 
 
 def sync_partner_capital_journal(
@@ -141,9 +169,9 @@ def sync_partner_capital_journal(
     if not p:
         return
     cap = float(p["capital"] or 0.0)
-    cap_acc = ensure_partner_account(conn, int(partner_id), str(p["name"]))
+    cap_acc, _ = ensure_partner_accounts(conn, int(partner_id), str(p["name"]))
     existing = conn.execute(
-        "SELECT id, debit_code FROM journal_entries WHERE source_partner_id = ? ORDER BY id ASC LIMIT 1",
+        "SELECT id, debit_code FROM journal_entries WHERE source_partner_id = ? AND source_type = 'partner_capital' ORDER BY id ASC LIMIT 1",
         (int(partner_id),),
     ).fetchone()
     jv_no = f"قيد-شريك-{int(partner_id):03d}"
@@ -159,11 +187,10 @@ def sync_partner_capital_journal(
                 (jv_no, dr_code, cap_acc, cap, desc, int(existing["id"])),
             )
             conn.execute(
-                "DELETE FROM journal_entries WHERE source_partner_id = ? AND id != ?",
+                "DELETE FROM journal_entries WHERE source_partner_id = ? AND source_type = 'partner_capital' AND id != ?",
                 (int(partner_id), int(existing["id"])),
             )
         else:
-            # في حال وجود قيد بنفس رقم القيد من ترحيل سابق دون source_partner_id
             conflict = conn.execute("SELECT id FROM journal_entries WHERE jv_no = ?", (jv_no,)).fetchone()
             if conflict:
                 conn.execute(
@@ -180,7 +207,51 @@ def sync_partner_capital_journal(
                     (jv_no, date.today().isoformat(), dr_code, cap_acc, cap, desc, int(partner_id), str(username)),
                 )
     else:
-        conn.execute("DELETE FROM journal_entries WHERE source_partner_id = ?", (int(partner_id),))
+        conn.execute(
+            "DELETE FROM journal_entries WHERE source_partner_id = ? AND source_type = 'partner_capital'",
+            (int(partner_id),),
+        )
+
+
+def sync_partner_withdrawal_journal(
+    conn: sqlite3.Connection,
+    partner_id: int,
+    credit_acc_code: str = "1102",
+    username: str = "system",
+) -> None:
+    p = conn.execute("SELECT * FROM partners WHERE id = ?", (int(partner_id),)).fetchone()
+    if not p:
+        return
+    wd = float(p["withdrawn"] or 0.0)
+    _, draw_acc = ensure_partner_accounts(conn, int(partner_id), str(p["name"]))
+    existing = conn.execute(
+        "SELECT id, credit_code FROM journal_entries WHERE source_partner_id = ? AND source_type = 'partner_draw' ORDER BY id ASC LIMIT 1",
+        (int(partner_id),),
+    ).fetchone()
+    jv_no = f"قيد-مسحوبات-{int(partner_id):03d}"
+    desc = f"إثبات مسحوبات الشريك: {p['name']}"
+    cr_code = str(credit_acc_code or (existing["credit_code"] if existing else "") or "1102").strip()
+
+    if wd > 0:
+        if existing:
+            conn.execute(
+                """UPDATE journal_entries
+                   SET jv_no=?, debit_code=?, credit_code=?, amount=?, description=?, status='Posted'
+                   WHERE id=?""",
+                (jv_no, draw_acc, cr_code, wd, desc, int(existing["id"])),
+            )
+        else:
+            conn.execute(
+                """INSERT INTO journal_entries
+                   (jv_no, j_date, debit_code, credit_code, amount, description, source_type, source_partner_id, status, created_by)
+                   VALUES (?,?,?,?,?,?,'partner_draw',?,'Posted',?)""",
+                (jv_no, date.today().isoformat(), draw_acc, cr_code, wd, desc, int(partner_id), str(username)),
+            )
+    else:
+        conn.execute(
+            "DELETE FROM journal_entries WHERE source_partner_id = ? AND source_type = 'partner_draw'",
+            (int(partner_id),),
+        )
 
 
 def sync_all_partners_capital(
@@ -192,18 +263,44 @@ def sync_all_partners_capital(
     default_debit_acc: str | None = None,
 ) -> int:
     effective_dr = str(debit_acc_code or default_debit_acc or "1102").strip()
-    partners = conn.execute("SELECT id, capital FROM partners ORDER BY id").fetchall()
+    partners = conn.execute("SELECT id, capital, withdrawn FROM partners ORDER BY id").fetchall()
     synced = 0
     for p in partners:
         pid = int(p["id"])
         cap = float(p["capital"] or 0.0)
-        has_jv = conn.execute("SELECT id FROM journal_entries WHERE source_partner_id = ?", (pid,)).fetchone() is not None
-        if cap > 0 and (force_update or not has_jv):
+        wd = float(p["withdrawn"] or 0.0)
+        has_cap_jv = conn.execute(
+            "SELECT id FROM journal_entries WHERE source_partner_id = ? AND source_type = 'partner_capital'",
+            (pid,),
+        ).fetchone() is not None
+        if cap > 0 and (force_update or not has_cap_jv):
             sync_partner_capital_journal(conn, pid, effective_dr, str(username))
             synced += 1
-        elif cap <= 0 and has_jv:
-            conn.execute("DELETE FROM journal_entries WHERE source_partner_id = ?", (pid,))
+        elif cap <= 0 and has_cap_jv:
+            conn.execute(
+                "DELETE FROM journal_entries WHERE source_partner_id = ? AND source_type = 'partner_capital'",
+                (pid,),
+            )
+        if wd > 0 or force_update:
+            sync_partner_withdrawal_journal(conn, pid, effective_dr, str(username))
     return synced
+
+
+def seed_default_partners(conn: sqlite3.Connection, debit_acc_code: str = "1102", username: str = "system") -> int:
+    if conn.execute("SELECT COUNT(*) FROM partners").fetchone()[0] > 0:
+        return 0
+    added = 0
+    for name, phone, share_pct, capital, withdrawn in DEFAULT_PARTNERS_SEED:
+        cur = conn.execute(
+            "INSERT INTO partners (name, phone, share_pct, capital, withdrawn) VALUES (?,?,?,?,?)",
+            (name, phone, float(share_pct), float(capital), float(withdrawn)),
+        )
+        pid = int(cur.lastrowid)
+        ensure_partner_accounts(conn, pid, name)
+        sync_partner_capital_journal(conn, pid, debit_acc_code, username)
+        sync_partner_withdrawal_journal(conn, pid, debit_acc_code, username)
+        added += 1
+    return added
 
 
 def init_db(conn: sqlite3.Connection) -> None:
@@ -306,7 +403,8 @@ def init_db(conn: sqlite3.Connection) -> None:
             share_pct REAL NOT NULL,
             capital REAL NOT NULL DEFAULT 0.0,
             withdrawn REAL NOT NULL DEFAULT 0.0,
-            capital_acc_code TEXT NOT NULL DEFAULT '3100'
+            capital_acc_code TEXT NOT NULL DEFAULT '3100',
+            draw_acc_code TEXT NOT NULL DEFAULT '3200'
         );
 
         CREATE TABLE IF NOT EXISTS customer_profits (
@@ -371,6 +469,8 @@ def init_db(conn: sqlite3.Connection) -> None:
     pt_cols = {r["name"] for r in cur.execute("PRAGMA table_info(partners)").fetchall()}
     if "capital_acc_code" not in pt_cols:
         cur.execute("ALTER TABLE partners ADD COLUMN capital_acc_code TEXT NOT NULL DEFAULT '3100'")
+    if "draw_acc_code" not in pt_cols:
+        cur.execute("ALTER TABLE partners ADD COLUMN draw_acc_code TEXT NOT NULL DEFAULT '3200'")
 
     cur.execute("CREATE INDEX IF NOT EXISTS idx_vouchers_acc_status ON vouchers(acc_code, status)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_jv_voucher_id ON journal_entries(source_voucher_id)")
@@ -396,6 +496,11 @@ def init_db(conn: sqlite3.Connection) -> None:
             "INSERT INTO accounts (code, name, acc_type, bal_type, opening_bal) VALUES (?, ?, ?, ?, ?)",
             COA_SEED,
         )
+    else:
+        if not cur.execute("SELECT code FROM accounts WHERE code = '3200'").fetchone():
+            cur.execute(
+                "INSERT INTO accounts (code, name, acc_type, bal_type, opening_bal) VALUES ('3200', 'مسحوبات الشركاء', 'حقوق ملكية', 'مدين', 0.0)"
+            )
 
     if cur.execute("SELECT COUNT(*) FROM providers").fetchone()[0] == 0:
         for row in BANKS_SEED:
@@ -409,6 +514,7 @@ def init_db(conn: sqlite3.Connection) -> None:
                 row,
             )
 
+    seed_default_partners(conn, debit_acc_code="1102", username="system")
     sync_all_partners_capital(conn, debit_acc_code="1102", username="system", force_update=False)
     conn.commit()
 
@@ -450,7 +556,7 @@ def zero_operational_data(conn: sqlite3.Connection) -> None:
         DELETE FROM customer_profits;
         DELETE FROM assessments;
         DELETE FROM partners;
-        DELETE FROM accounts WHERE code LIKE '31__' AND code != '3100';
+        DELETE FROM accounts WHERE (code LIKE '31__' OR code LIKE '32__') AND code NOT IN ('3100', '3200');
         UPDATE accounts SET opening_bal = 0.0;
         """
     )
@@ -1669,7 +1775,7 @@ elif nav == "journals":
         conn,
     )
     if not df_j.empty:
-        src_map = {"voucher": "سند", "partner_capital": "رأس مال شريك", "manual": "يدوي"}
+        src_map = {"voucher": "سند", "partner_capital": "رأس مال شريك", "partner_draw": "مسحوبات شريك", "manual": "يدوي"}
         df_j["المصدر"] = df_j["المصدر"].map(lambda s: src_map.get(s, s))
     render_table_ar(df_j, "لا توجد قيود يومية مسجلة")
     accs = conn.execute("SELECT code, name FROM accounts ORDER BY code").fetchall()
@@ -1789,25 +1895,53 @@ elif nav == "partners":
     accs_cash = conn.execute("SELECT code, name FROM accounts WHERE code IN ('1101','1102','1103') ORDER BY code").fetchall()
     cash_opts = {f"{a['code']} - {a['name']}": a["code"] for a in accs_cash} or {"1102 - البنك الرئيسي": "1102"}
 
-    col_sync1, col_sync2, col_sync3 = st.columns([2, 2, 1])
+    col_sync1, col_sync2, col_sync3, col_sync4 = st.columns([2, 1.5, 1.3, 1.2])
     sync_dr = cash_opts[col_sync1.selectbox("حساب إيداع/مزامنة رأس المال", list(cash_opts.keys()), index=min(1, len(cash_opts) - 1), key="sync_cap_dr")]
     col_sync2.metric("إجمالي رؤوس أموال الشركاء", f"{total_capital:,.2f} {CURRENCY}")
-    if col_sync3.button("🔄 مزامنة وترحيل رؤوس الأموال", use_container_width=True):
+    if col_sync3.button("🔄 مزامنة وترحيل", use_container_width=True):
         cnt = sync_all_partners_capital(conn, debit_acc_code=str(sync_dr), username=str(user["username"]), force_update=True)
         conn.commit()
         st.success(f"تمت مزامنة وترحيل {cnt} قيد رأس مال.")
         st.rerun()
+    if col_sync4.button("♻️ استعادة الشركاء", use_container_width=True, disabled=not df_pt.empty):
+        added = seed_default_partners(conn, debit_acc_code=str(sync_dr), username=str(user["username"]))
+        conn.commit()
+        st.success(f"تمت استعادة {added} شركاء مع حساباتهم.")
+        st.rerun()
 
-    st.subheader("الشركاء والنسب")
     df_pt_view = df_pt.rename(columns={
-        "id": "م", "name": "اسم الشريك", "phone": "الجوال", "share_pct": "النسبة %",
-        "capital": "رأس المال", "withdrawn": "المسحوبات", "capital_acc_code": "حساب رأس المال",
+        "id": "م",
+        "name": "اسم الشريك",
+        "phone": "الجوال",
+        "share_pct": "النسبة %",
+        "capital": "رأس المال",
+        "withdrawn": "المسحوبات",
+        "capital_acc_code": "حساب رأس المال",
+        "draw_acc_code": "حساب المسحوبات",
     })
-    render_table_ar(df_pt_view, "لا يوجد شركاء مسجلون")
     if not df_pt.empty and abs(total_share - 100.0) > 0.01:
         st.warning(f"مجموع نسب الشركاء الحالي {total_share:.2f}% (يفضل أن يساوي 100%).")
 
-    pt_add, pt_edit, pt_del = st.tabs(["➕ إضافة شريك", "✏️ تعديل شريك", "🗑️ حذف شريك"])
+    pt_list, pt_add, pt_edit, pt_del = st.tabs([
+        "📋 قائمة الشركاء",
+        "➕ إضافة شريك",
+        "✏️ تعديل شريك",
+        "🗑️ حذف شريك",
+    ])
+
+    with pt_list:
+        search_pt = st.text_input("بحث في قائمة الشركاء (بالاسم أو رقم الحساب)", key="pt_search")
+        df_pt_filtered = df_pt_view
+        if search_pt.strip() and not df_pt_view.empty:
+            q = search_pt.strip()
+            mask = (
+                df_pt_view["اسم الشريك"].astype(str).str.contains(q, case=False, na=False)
+                | df_pt_view["حساب رأس المال"].astype(str).str.contains(q, case=False, na=False)
+                | df_pt_view["حساب المسحوبات"].astype(str).str.contains(q, case=False, na=False)
+            )
+            df_pt_filtered = df_pt_view[mask]
+        render_table_ar(df_pt_filtered, "لا يوجد شركاء مسجلون — استخدم تبويب إضافة شريك أو زر استعادة الشركاء.")
+
     with pt_add:
         with st.form("pt_add_form", clear_on_submit=True):
             c1, c2, c3, c4, c5, c6 = st.columns(6)
@@ -1817,20 +1951,29 @@ elif nav == "partners":
             pcap = c4.number_input("رأس المال", min_value=0.0, value=0.0, step=1000.0)
             pwith = c5.number_input("المسحوبات", min_value=0.0, value=0.0, step=500.0)
             cash_dr = cash_opts[c6.selectbox("حساب إيداع رأس المال", list(cash_opts.keys()))]
-            if st.form_submit_button("حفظ الشريك") and pname.strip():
+            if st.form_submit_button("حفظ الشريك وإنشاء حساباته") and pname.strip():
                 cur = conn.execute(
                     "INSERT INTO partners (name, phone, share_pct, capital, withdrawn) VALUES (?,?,?,?,?)",
                     (pname.strip(), pphone.strip(), float(pshare), float(pcap), float(pwith)),
                 )
-                sync_partner_capital_journal(conn, int(cur.lastrowid), str(cash_dr), str(user["username"]))
+                pid = int(cur.lastrowid)
+                cap_acc, draw_acc = ensure_partner_accounts(conn, pid, pname.strip())
+                sync_partner_capital_journal(conn, pid, str(cash_dr), str(user["username"]))
+                sync_partner_withdrawal_journal(conn, pid, str(cash_dr), str(user["username"]))
                 conn.commit()
+                st.success(f"تم حفظ الشريك وإنشاء حساباته ({cap_acc} / {draw_acc}).")
                 st.rerun()
 
     with pt_edit:
         if df_pt.empty:
             st.info("لا يوجد شركاء للتعديل.")
         else:
-            pid = st.selectbox("اختر شريكاً للتعديل", df_pt["id"].tolist(), format_func=lambda i: f"{df_pt.loc[df_pt['id']==i,'name'].iloc[0]}", key="pt_edit_sel")
+            pid = st.selectbox(
+                "اختر شريكاً للتعديل",
+                df_pt["id"].tolist(),
+                format_func=lambda i: f"{df_pt.loc[df_pt['id']==i,'name'].iloc[0]} ({df_pt.loc[df_pt['id']==i,'capital_acc_code'].iloc[0]})",
+                key="pt_edit_sel",
+            )
             prow = df_pt[df_pt["id"] == pid].iloc[0]
             with st.form("pt_edit_form"):
                 c1, c2, c3, c4, c5, c6 = st.columns(6)
@@ -1839,13 +1982,15 @@ elif nav == "partners":
                 pshare = c3.number_input("النسبة %", min_value=0.0, max_value=100.0, value=float(prow["share_pct"]), step=0.01)
                 pcap = c4.number_input("رأس المال", min_value=0.0, value=float(prow["capital"]), step=1000.0)
                 pwith = c5.number_input("المسحوبات", min_value=0.0, value=float(prow["withdrawn"]), step=500.0)
-                cash_dr = cash_opts[c6.selectbox("حساب إيداع رأس المال", list(cash_opts.keys()), index=min(1, len(cash_opts) - 1))]
-                if st.form_submit_button("تحديث بيانات الشريك") and pname.strip():
+                cash_dr = cash_opts[c6.selectbox("حساب إيداع/صرف التسوية", list(cash_opts.keys()), index=min(1, len(cash_opts) - 1))]
+                if st.form_submit_button("تحديث بيانات الشريك وحساباته") and pname.strip():
                     conn.execute(
                         "UPDATE partners SET name=?, phone=?, share_pct=?, capital=?, withdrawn=? WHERE id=?",
                         (pname.strip(), pphone.strip(), float(pshare), float(pcap), float(pwith), int(pid)),
                     )
+                    ensure_partner_accounts(conn, int(pid), pname.strip())
                     sync_partner_capital_journal(conn, int(pid), str(cash_dr), str(user["username"]))
+                    sync_partner_withdrawal_journal(conn, int(pid), str(cash_dr), str(user["username"]))
                     conn.commit()
                     st.rerun()
 
@@ -1853,13 +1998,24 @@ elif nav == "partners":
         if df_pt.empty:
             st.info("لا يوجد شركاء للحذف.")
         else:
-            pid = st.selectbox("اختر شريكاً للحذف", df_pt["id"].tolist(), format_func=lambda i: f"{df_pt.loc[df_pt['id']==i,'name'].iloc[0]}", key="pt_del_sel")
+            pid = st.selectbox(
+                "اختر شريكاً للحذف",
+                df_pt["id"].tolist(),
+                format_func=lambda i: f"{df_pt.loc[df_pt['id']==i,'name'].iloc[0]} ({df_pt.loc[df_pt['id']==i,'capital_acc_code'].iloc[0]})",
+                key="pt_del_sel",
+            )
+            del_accs = st.checkbox("حذف حسابات رأس المال والمسحوبات الخاصة بالشريك من شجرة الحسابات", value=True, key="pt_del_accs")
             if st.button("تأكيد حذف الشريك", type="primary"):
-                acc_code = df_pt.loc[df_pt["id"] == pid, "capital_acc_code"].iloc[0]
+                prow_del = df_pt[df_pt["id"] == pid].iloc[0]
+                cap_code = str(prow_del["capital_acc_code"] or "")
+                draw_code = str(prow_del["draw_acc_code"] or "")
                 conn.execute("DELETE FROM journal_entries WHERE source_partner_id=?", (int(pid),))
                 conn.execute("DELETE FROM partners WHERE id=?", (int(pid),))
-                if acc_code and acc_code != "3100":
-                    conn.execute("DELETE FROM accounts WHERE code=?", (str(acc_code),))
+                if del_accs:
+                    if cap_code and cap_code != "3100":
+                        conn.execute("DELETE FROM accounts WHERE code=?", (cap_code,))
+                    if draw_code and draw_code != "3200":
+                        conn.execute("DELETE FROM accounts WHERE code=?", (draw_code,))
                 conn.commit()
                 st.rerun()
 
