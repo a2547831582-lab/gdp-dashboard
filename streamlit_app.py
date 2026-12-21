@@ -920,14 +920,92 @@ def apply_style() -> None:
         """
         <style>
             @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap');
-            html, body, [class*="css"] { font-family: 'IBM Plex Sans Arabic', sans-serif; direction: rtl; text-align: right; font-variant-numeric: tabular-nums; }
-            .stApp { background: #F4F6F9; color: #0F2942; }
-            .hdr { background: #0F2942; color: #FFFFFF; padding: 14px 20px; border-radius: 6px; border-bottom: 3px solid #B68D2C; margin-bottom: 14px; }
-            .box { background: #FFFFFF; color: #0F172A; border: 2px solid #0F2942; border-radius: 6px; padding: 16px; margin-top: 10px; }
-            .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(160px, 1fr)); gap: 10px; margin: 10px 0 14px; }
-            .kpi { background: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 6px; padding: 10px 12px; }
-            .empty-box { background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 6px; padding: 16px; text-align: center; color: #64748B; font-weight: 600; }
-            @media print { [data-testid="stSidebar"], .stButton, .stDownloadButton, header, footer { display: none !important; } .stApp { background: #FFFFFF !important; } }
+            html, body, [class*="css"] {
+                font-family: 'IBM Plex Sans Arabic', 'Tahoma', sans-serif;
+                direction: rtl;
+                text-align: right;
+                font-variant-numeric: tabular-nums;
+            }
+            .stApp {
+                background: #F7F5F0;
+                color: #0B2239;
+            }
+            [data-testid="stSidebar"] {
+                background: #FFFFFF;
+                border-left: 3px solid #B68D2C;
+            }
+            .hdr {
+                background: linear-gradient(180deg, #0F2942 0%, #091B2E 100%);
+                color: #FFFFFF;
+                padding: 15px 22px;
+                border-radius: 3px;
+                border-top: 2px solid #D4AF37;
+                border-bottom: 3px solid #B68D2C;
+                box-shadow: 0 2px 6px rgba(11, 34, 57, 0.12);
+                margin-bottom: 16px;
+            }
+            .box {
+                background: #FFFFFF;
+                color: #0F172A;
+                border: 1px solid #C8B88A;
+                border-top: 3px solid #0F2942;
+                border-radius: 3px;
+                padding: 16px 18px;
+                margin-top: 10px;
+                box-shadow: 0 1px 3px rgba(11, 34, 57, 0.06);
+            }
+            .kpi-grid {
+                display: grid;
+                grid-template-columns: repeat(4, minmax(160px, 1fr));
+                gap: 10px;
+                margin: 10px 0 14px;
+            }
+            .kpi {
+                background: #FAF8F3;
+                border: 1px solid #D6C9A6;
+                border-right: 3px solid #B68D2C;
+                border-radius: 2px;
+                padding: 10px 12px;
+            }
+            .empty-box {
+                background: #FFFFFF;
+                border: 1px dashed #B68D2C;
+                border-radius: 3px;
+                padding: 16px;
+                text-align: center;
+                color: #5A6776;
+                font-weight: 600;
+            }
+            [data-testid="stMetric"] {
+                background: #FFFFFF;
+                border: 1px solid #D6C9A6;
+                border-top: 3px solid #0F2942;
+                border-radius: 3px;
+                padding: 10px 14px;
+            }
+            [data-testid="stForm"] {
+                background: #FFFFFF;
+                border: 1px solid #D6C9A6;
+                border-radius: 3px;
+                padding: 14px 16px;
+            }
+            .stTabs [data-baseweb="tab"] {
+                font-weight: 600;
+                border-radius: 2px 2px 0 0;
+            }
+            .stTabs [aria-selected="true"] {
+                border-bottom: 3px solid #B68D2C !important;
+                color: #0F2942 !important;
+            }
+            .stButton > button, .stDownloadButton > button {
+                border-radius: 2px;
+                border: 1px solid #0F2942;
+                font-weight: 600;
+            }
+            @media print {
+                [data-testid="stSidebar"], .stButton, .stDownloadButton, header, footer { display: none !important; }
+                .stApp { background: #FFFFFF !important; }
+            }
         </style>
         """,
         unsafe_allow_html=True,
