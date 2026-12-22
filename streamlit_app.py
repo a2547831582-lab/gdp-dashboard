@@ -44,7 +44,7 @@ BANKS_SEED = [
     ("البنك الأهلي السعودي (SNB)", "التمويل الشخصي المرابح", 0.45, 0.3333, 5000.0, 4.45, 60, 1.0, 5000.0, 2500000.0),
     ("بنك الرياض", "التمويل الشخصي", 0.45, 0.3333, 5000.0, 4.65, 60, 1.0, 5000.0, 1500000.0),
     ("البنك السعودي الفرنسي", "التمويل الشخصي", 0.45, 0.3333, 6000.0, 4.75, 60, 1.0, 5000.0, 1500000.0),
-    ("البنك السعودي الأول (SAB)", "التمويل الشخصي", 0.45, 0.3333, 5500.0, 4.60, 60, 1.0, 5000.0, 2500000.0),
+    ("البنك السعودي الأول (SAB)", "التمويل الشخصي", 0.45, 0.3333, 5500.0, 4.60, 60, 1.0, 5000.0, 2000000.0),
     ("مصرف الإنماء", "التمويل الشخصي", 0.45, 0.3333, 4500.0, 4.40, 60, 1.0, 5000.0, 2500000.0),
     ("بنك البلاد", "التمويل الشخصي", 0.45, 0.3333, 4500.0, 4.35, 60, 1.0, 5000.0, 1500000.0),
     ("البنك العربي الوطني", "التمويل الشخصي", 0.45, 0.3333, 5000.0, 4.70, 60, 1.0, 5000.0, 1500000.0),
@@ -919,34 +919,19 @@ def apply_style() -> None:
     st.markdown(
         """
         <style>
-            @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap');
+            @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap');
             html, body, [class*="css"] {
-                font-family: 'IBM Plex Sans Arabic', 'Cairo', 'Tahoma', sans-serif;
+                font-family: 'IBM Plex Sans Arabic', 'Tahoma', sans-serif;
                 direction: rtl;
                 text-align: right;
                 font-variant-numeric: tabular-nums;
-                -webkit-font-smoothing: antialiased;
-                -moz-osx-font-smoothing: grayscale;
-            }
-            h1, h2, h3, h4, .kpi-val, .hdr h3 {
-                font-family: 'Cairo', 'IBM Plex Sans Arabic', sans-serif;
-                letter-spacing: -0.01em;
             }
             .stApp {
-                background: #E9EFF6;
+                background: #EEF2F7;
                 color: #0F2942;
             }
-            .block-container {
-                padding-top: 1.0rem !important;
-                padding-bottom: 2.0rem !important;
-                max-width: 1440px !important;
-            }
-            header[data-testid="stHeader"] {
-                background: transparent !important;
-                height: 2.2rem !important;
-            }
             [data-testid="stSidebar"] {
-                background: linear-gradient(180deg, #0D263E 0%, #071626 100%);
+                background: linear-gradient(180deg, #0D263E 0%, #081828 100%);
                 border-left: 1px solid #1E3A5F;
             }
             [data-testid="stSidebar"] * {
@@ -954,27 +939,25 @@ def apply_style() -> None:
             }
             [data-testid="stSidebar"] .stRadio > div > label {
                 background: rgba(255, 255, 255, 0.04);
-                border: 1px solid rgba(255, 255, 255, 0.07);
+                border: 1px solid rgba(255, 255, 255, 0.08);
                 border-radius: 8px;
-                padding: 7px 12px;
+                padding: 8px 12px;
                 margin-bottom: 4px;
-                font-size: 13.5px;
-                font-weight: 600;
-                transition: all 0.14s ease;
+                transition: all 0.15s ease;
             }
             [data-testid="stSidebar"] .stRadio > div > label:hover {
-                background: rgba(14, 165, 233, 0.20);
+                background: rgba(24, 154, 180, 0.22);
                 border-color: #38BDF8;
             }
             .hdr {
                 background: #FFFFFF;
                 color: #0F2942;
-                padding: 12px 18px;
+                padding: 14px 20px;
                 border-radius: 10px;
                 border: 1px solid #CBD5E1;
                 border-right: 5px solid #0F2942;
-                box-shadow: 0 2px 6px rgba(15, 41, 66, 0.05);
-                margin-bottom: 12px;
+                box-shadow: 0 2px 8px rgba(15, 41, 66, 0.06);
+                margin-bottom: 14px;
                 display: flex;
                 justify-content: space-between;
                 align-items: center;
@@ -984,13 +967,13 @@ def apply_style() -> None:
                 display: grid;
                 grid-template-columns: repeat(4, minmax(170px, 1fr));
                 gap: 12px;
-                margin: 8px 0 14px;
+                margin: 8px 0 16px;
             }
             .kpi-card {
                 border-radius: 12px;
-                padding: 15px 18px;
+                padding: 16px 18px;
                 color: #FFFFFF;
-                box-shadow: 0 4px 12px rgba(15, 41, 66, 0.12);
+                box-shadow: 0 4px 12px rgba(15, 41, 66, 0.10);
                 display: flex;
                 justify-content: space-between;
                 align-items: center;
@@ -1000,25 +983,16 @@ def apply_style() -> None:
             .kpi-blue { background: linear-gradient(135deg, #0284C7 0%, #0369A1 100%); }
             .kpi-navy { background: linear-gradient(135deg, #1E3A8A 0%, #172554 100%); }
             .kpi-indigo { background: linear-gradient(135deg, #4F46E5 0%, #3730A3 100%); }
-            .kpi-label { font-size: 13px; opacity: 0.94; font-weight: 600; }
-            .kpi-val { font-size: 21px; font-weight: 800; margin-top: 3px; }
-            .kpi-ico { font-size: 28px; opacity: 0.92; }
+            .kpi-label { font-size: 13px; opacity: 0.92; font-weight: 500; }
+            .kpi-val { font-size: 21px; font-weight: 700; margin-top: 4px; }
+            .kpi-ico { font-size: 28px; opacity: 0.9; }
             .panel-card {
                 background: #FFFFFF;
                 border: 1px solid #CBD5E1;
                 border-radius: 12px;
-                padding: 14px 16px;
-                box-shadow: 0 2px 6px rgba(15, 41, 66, 0.04);
-                margin-bottom: 12px;
-            }
-            .panel-title {
-                font-family: 'Cairo', sans-serif;
-                font-size: 15px;
-                font-weight: 700;
-                color: #0F2942;
-                margin: 0 0 10px 0;
-                padding-bottom: 8px;
-                border-bottom: 1px solid #E2E8F0;
+                padding: 16px 18px;
+                box-shadow: 0 2px 8px rgba(15, 41, 66, 0.05);
+                margin-bottom: 14px;
             }
             .box {
                 background: #FFFFFF;
@@ -1078,7 +1052,6 @@ def apply_style() -> None:
                 border-radius: 7px;
                 font-weight: 600;
                 padding: 8px 14px;
-                font-size: 13.5px;
             }
             .stTabs [aria-selected="true"] {
                 background: #0F2942 !important;
@@ -1087,10 +1060,6 @@ def apply_style() -> None:
             .stButton > button, .stDownloadButton > button {
                 border-radius: 8px;
                 font-weight: 600;
-                font-size: 13.5px;
-            }
-            @media (max-width: 900px) {
-                .kpi-row, .kpi-grid { grid-template-columns: repeat(2, minmax(140px, 1fr)); }
             }
             @media print {
                 [data-testid="stSidebar"], .stButton, .stDownloadButton, header, footer { display: none !important; }
@@ -1164,10 +1133,10 @@ def render_printable_sheet(
     <head>
         <meta charset="utf-8" />
         <style>
-            @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@600;700&family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap');
+            @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap');
             * {{ box-sizing: border-box; }}
             body {{
-                font-family: 'IBM Plex Sans Arabic', 'Cairo', sans-serif;
+                font-family: 'IBM Plex Sans Arabic', sans-serif;
                 background: #FFFFFF;
                 color: #0F172A;
                 margin: 0;
@@ -1325,7 +1294,6 @@ if qp_token and hmac.compare_digest(str(qp_token), org["mgmt_report_token"]):
     st.stop()
 
 st.session_state.setdefault("user", None)
-st.session_state.setdefault("nav_key", "dashboard")
 if st.session_state.user is None:
     logo_uri = get_logo_data_uri(org)
     if logo_uri:
@@ -1363,23 +1331,16 @@ NAV = [
 with st.sidebar:
     logo_uri = get_logo_data_uri(org)
     if logo_uri:
-        st.image(logo_uri, width=115)
+        st.image(logo_uri, width=120)
     st.markdown(f"### 🏛️ {org['name']}")
-    nav = st.radio(
-        "القائمة",
-        [k for k, _ in NAV],
-        index=[k for k, _ in NAV].index(st.session_state.nav_key) if st.session_state.nav_key in dict(NAV) else 0,
-        format_func=lambda k: dict(NAV)[k],
-        key="sidebar_nav_radio",
-    )
-    st.session_state.nav_key = nav
+    nav = st.radio("القائمة", [k for k, _ in NAV], format_func=lambda k: dict(NAV)[k])
     if st.button("🚪 تسجيل الخروج", use_container_width=True):
         st.session_state.user = None
         st.rerun()
 
 bals = compute_balances(conn)
 st.markdown(
-    f'<div class="hdr"><h3 style="margin:0;">{html.escape(dict(NAV)[nav])}</h3><span style="font-size:12.5px;color:#475569;font-weight:600;">{html.escape(org["name"])}</span></div>',
+    f'<div class="hdr"><h3 style="margin:0;">{html.escape(dict(NAV)[nav])}</h3><span style="font-size:12px;color:#64748B;">{html.escape(org["name"])}</span></div>',
     unsafe_allow_html=True,
 )
 
@@ -1388,8 +1349,8 @@ if nav == "dashboard":
     exp = sum(b for k, b in bals.items() if k.startswith("5"))
     assets_tot = sum(b for k, b in bals.items() if k.startswith("1"))
 
-    top_f1, top_f2, top_f3 = st.columns([3.2, 1.2, 1.2])
-    dash_q = top_f1.text_input("بحث سريع في الحركات والعملاء", placeholder="البحث في الحسابات والعملاء والقيود...", key="dash_search")
+    top_f1, top_f2, top_f3 = st.columns([3, 1.2, 1.2])
+    dash_q = top_f1.text_input("بحث سريع في الحركات والعملاء", placeholder="ابحث باسم عميل أو رقم قيد...", key="dash_search")
     d_from = top_f2.date_input("من تاريخ", value=date(date.today().year, 1, 1), key="dash_from")
     d_to = top_f3.date_input("إلى تاريخ", value=date.today(), key="dash_to")
 
@@ -1419,7 +1380,8 @@ if nav == "dashboard":
 
     ch1, ch2 = st.columns([1.35, 1])
     with ch1:
-        st.markdown('<div class="panel-card"><div class="panel-title">📊 الأرباح والخسائر (الإيرادات مقابل المصروفات)</div>', unsafe_allow_html=True)
+        st.markdown('<div class="panel-card">', unsafe_allow_html=True)
+        st.subheader("📊 الأرباح والخسائر (الإيرادات مقابل المصروفات)")
         df_jv_m = pd.read_sql_query(
             "SELECT j_date, debit_code, credit_code, amount FROM journal_entries WHERE status='Posted' AND j_date BETWEEN ? AND ?",
             conn,
@@ -1438,33 +1400,26 @@ if nav == "dashboard":
                 m_exp = float(sub[sub["debit_code"].astype(str).str.startswith("5")]["amount"].sum())
                 bar_rows.append({"الشهر": m, "الإيرادات": m_rev, "المصروفات": m_exp})
             df_bar = pd.DataFrame(bar_rows).set_index("الشهر")
-        st.bar_chart(df_bar, height=225)
+        st.bar_chart(df_bar, height=240)
         st.markdown("</div>", unsafe_allow_html=True)
 
     with ch2:
-        st.markdown('<div class="panel-card"><div class="panel-title">⚖️ الميزانية العمومية وتوزيع الأصول</div>', unsafe_allow_html=True)
+        st.markdown('<div class="panel-card">', unsafe_allow_html=True)
+        st.subheader("⚖️ توزيع الأصول والسيولة")
         cash_pos = max(0.0, bals.get("1101", 0.0))
         bank_pos = max(0.0, bals.get("1102", 0.0))
         pos_pos = max(0.0, bals.get("1103", 0.0))
         rec_pos = max(0.0, bals.get("1201", 0.0))
-        parts_sum = cash_pos + bank_pos + pos_pos + rec_pos
-        if parts_sum > 0:
-            p1 = cash_pos / parts_sum * 100.0
-            p2 = p1 + bank_pos / parts_sum * 100.0
-            p3 = p2 + pos_pos / parts_sum * 100.0
-            grad = f"conic-gradient(#0D9488 0% {p1:.1f}%,#0284C7 {p1:.1f}% {p2:.1f}%,#F59E0B {p2:.1f}% {p3:.1f}%,#6366F1 {p3:.1f}% 100%)"
-        else:
-            grad = "conic-gradient(#CBD5E1 0% 100%)"
         donut_html = f"""
-        <div style="display:flex;align-items:center;justify-content:space-around;gap:14px;padding:8px 0;font-family:'IBM Plex Sans Arabic',sans-serif;" dir="rtl">
-            <div style="position:relative;width:164px;height:164px;border-radius:50%;background:{grad};display:flex;align-items:center;justify-content:center;flex-shrink:0;">
-                <div style="width:110px;height:110px;border-radius:50%;background:#FFFFFF;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;">
-                    <span style="font-size:11px;color:#64748B;font-weight:600;">إجمالي الأصول</span>
+        <div style="display:flex;align-items:center;justify-content:space-around;gap:16px;padding:12px 0;font-family:'IBM Plex Sans Arabic',sans-serif;" dir="rtl">
+            <div style="position:relative;width:168px;height:168px;border-radius:50%;background:conic-gradient(#0284C7 0% 35%,#0D9488 35% 60%,#F59E0B 60% 82%,#6366F1 82% 100%);display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+                <div style="width:112px;height:112px;border-radius:50%;background:#FFFFFF;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;">
+                    <span style="font-size:11px;color:#64748B;">إجمالي الأصول</span>
                     <strong style="font-size:14px;color:#0F2942;">{assets_tot:,.0f}</strong>
                     <span style="font-size:10px;color:#64748B;">{CURRENCY}</span>
                 </div>
             </div>
-            <div style="font-size:13px;line-height:2.05;color:#0F2942;">
+            <div style="font-size:13px;line-height:2.0;color:#0F2942;">
                 <div><span style="color:#0D9488;">●</span> الصندوق: <strong>{cash_pos:,.2f}</strong></div>
                 <div><span style="color:#0284C7;">●</span> البنك: <strong>{bank_pos:,.2f}</strong></div>
                 <div><span style="color:#F59E0B;">●</span> الشبكة: <strong>{pos_pos:,.2f}</strong></div>
@@ -1472,46 +1427,7 @@ if nav == "dashboard":
             </div>
         </div>
         """
-        components.html(donut_html, height=225)
-        st.markdown("</div>", unsafe_allow_html=True)
-
-    bot1, bot2 = st.columns([1.25, 1])
-    with bot1:
-        st.markdown('<div class="panel-card"><div class="panel-title">🕒 أحدث الحركات</div>', unsafe_allow_html=True)
-        q_sql = ""
-        params_q: list[object] = []
-        if dash_q.strip():
-            q_sql = " AND (jv_no LIKE ? OR description LIKE ?)"
-            like_q = f"%{dash_q.strip()}%"
-            params_q = [like_q, like_q]
-        df_recent = pd.read_sql_query(
-            f"""SELECT j_date AS "التاريخ", description AS "البيان", source_type AS "النوع", amount AS "المبلغ"
-                FROM journal_entries WHERE status='Posted'{q_sql} ORDER BY id DESC LIMIT 6""",
-            conn,
-            params=params_q,
-        )
-        if not df_recent.empty:
-            src_map = {"voucher": "سند", "partner_capital": "رأس مال", "partner_draw": "مسحوبات", "manual": "قيد عام"}
-            df_recent["النوع"] = df_recent["النوع"].map(lambda s: src_map.get(s, s))
-        render_table_ar(df_recent, "لا توجد حركات حديثة")
-        st.markdown("</div>", unsafe_allow_html=True)
-
-    with bot2:
-        st.markdown('<div class="panel-card"><div class="panel-title">📑 التقارير المتاحة</div>', unsafe_allow_html=True)
-        r_c1, r_c2 = st.columns(2)
-        if r_c1.button("ميزان المراجعة", use_container_width=True, key="qr_tb"):
-            st.session_state.nav_key = "reports"
-            st.rerun()
-        if r_c2.button("الأرباح والخسائر", use_container_width=True, key="qr_inc"):
-            st.session_state.nav_key = "reports"
-            st.rerun()
-        r_c3, r_c4 = st.columns(2)
-        if r_c3.button("المركز المالي", use_container_width=True, key="qr_bs"):
-            st.session_state.nav_key = "reports"
-            st.rerun()
-        if r_c4.button("تقرير الشركاء", use_container_width=True, key="qr_pt"):
-            st.session_state.nav_key = "partners"
-            st.rerun()
+        components.html(donut_html, height=230)
         st.markdown("</div>", unsafe_allow_html=True)
 
     st.divider()
@@ -2456,4 +2372,133 @@ elif nav == "partners":
             ccode, cname = cmap[cpick]
             conn.execute(
                 "INSERT INTO customer_profits (customer_code, customer_name, tx_ref, realized_date, profit_amount, collected_amount, notes, created_by) VALUES (?,?,?,?,?,?,?,?)",
-                (
+                (ccode, cname, tx_ref.strip(), tx_dt.isoformat(), p_amt, c_amt, notes.strip(), user["username"]),
+            )
+            conn.commit()
+            st.rerun()
+
+    st.subheader("تقرير أرباح العملاء وتوزيع الشركاء")
+    df_cp = pd.read_sql_query(
+        """SELECT id AS "م", customer_code AS "رمز العميل", customer_name AS "العميل",
+                  tx_ref AS "المرجع", realized_date AS "التاريخ", profit_amount AS "الربح المحقق",
+                  collected_amount AS "المبلغ المحصل", (profit_amount - collected_amount) AS "المتبقي",
+                  notes AS "ملاحظات"
+           FROM customer_profits ORDER BY id DESC""",
+        conn,
+    )
+    render_table_ar(df_cp, "لا توجد أرباح عملاء مسجلة")
+
+    _, df_pt_sum_p, df_dist = build_customer_profit_reports(conn, fallback_profit_pct=100.0)
+    if not df_pt_sum_p.empty:
+        st.markdown("**إجمالي وملخص مجموع حصص كل شريك**")
+        render_table_ar(df_pt_sum_p, "لا يوجد شركاء")
+    with st.expander("عرض توزيع الأرباح التفصيلي حسب العميل والشريك"):
+        render_table_ar(df_dist, "لا يوجد توزيع أرباح")
+    if not df_pt_sum_p.empty:
+        st.download_button("⬇️ تصدير ملخص الشركاء (CSV)", df_pt_sum_p.to_csv(index=False).encode("utf-8-sig"), "ملخص_الشركاء.csv", "text/csv")
+
+    tot_shares_p = float(df_pt_sum_p["إجمالي الحصص"].sum()) if not df_pt_sum_p.empty else 0.0
+    tot_profit_due_p = float(df_pt_sum_p["صافي مستحق الأرباح"].sum()) if not df_pt_sum_p.empty else 0.0
+    tot_equity_due_p = float(df_pt_sum_p["إجمالي الحقوق (رأس المال + أرباح - مسحوبات)"].sum()) if not df_pt_sum_p.empty else 0.0
+    pt_p1 = (
+        f"<p><strong>إجمالي رؤوس الأموال: {total_capital:,.2f} {CURRENCY} | إجمالي الحصص: {tot_shares_p:,.2f} {CURRENCY} | صافي مستحق الأرباح: {tot_profit_due_p:,.2f} {CURRENCY} | إجمالي الحقوق: {tot_equity_due_p:,.2f} {CURRENCY}</strong></p>"
+        "<h4>الشركاء ورؤوس الأموال</h4>" + df_to_html_table(df_pt_view)
+        + "<h4>إجمالي وملخص مجموع حصص كل شريك</h4>" + df_to_html_table(df_pt_sum_p)
+    )
+    pt_p2 = "<h4>أرباح العملاء</h4>" + df_to_html_table(df_cp)
+    components.html(render_printable_sheet("تقرير الشركاء وتوزيع الأرباح", org, pt_p1, page2_html=pt_p2), height=460, scrolling=True)
+
+elif nav == "settings":
+    st.subheader("بيانات المنشأة والشعار")
+    logo_uri = get_logo_data_uri(org)
+    col_prev, col_form = st.columns([1, 3])
+    with col_prev:
+        if logo_uri:
+            st.image(logo_uri, caption="الشعار الحالي", width=160)
+        else:
+            st.info("لم يتم رفع شعار بعد.")
+
+    with col_form:
+        with st.form("org_settings_form"):
+            c1, c2 = st.columns(2)
+            org_name = c1.text_input("اسم المنشأة", value=str(org["name"]))
+            cr_number = c2.text_input("السجل التجاري", value=str(org["cr_number"]))
+            c3, c4 = st.columns(2)
+            org_phone = c3.text_input("رقم الجوال", value=str(org["phone"]))
+            org_address = c4.text_input("العنوان", value=str(org["address"]))
+            logo_file = st.file_uploader("رفع شعار المنشأة (PNG / JPG / WEBP)", type=["png", "jpg", "jpeg", "webp"])
+            remove_logo = st.checkbox("إزالة الشعار الحالي")
+            if st.form_submit_button("💾 حفظ بيانات المنشأة والشعار", use_container_width=True):
+                try:
+                    current_logo = org["logo_base64"] or ""
+                except (KeyError, IndexError):
+                    current_logo = ""
+                if remove_logo:
+                    new_logo = ""
+                elif logo_file is not None:
+                    raw = logo_file.getvalue()
+                    mime = logo_file.type or "image/png"
+                    new_logo = f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
+                else:
+                    new_logo = current_logo
+                conn.execute(
+                    "UPDATE org_settings SET name=?, cr_number=?, phone=?, address=?, logo_base64=? WHERE id=1",
+                    (org_name.strip(), cr_number.strip(), org_phone.strip(), org_address.strip(), new_logo),
+                )
+                conn.commit()
+                st.success("تم حفظ بيانات المنشأة والشعار بنجاح.")
+                st.rerun()
+
+    st.divider()
+    st.subheader("رابط الإدارة وإرساله عبر واتساب للشركاء")
+    default_base_url = st.session_state.get("app_base_url", "https://your-app.streamlit.app")
+    base_url = st.text_input("رابط التطبيق الأساسي (لتكوين الرابط الكامل)", value=default_base_url)
+    st.session_state["app_base_url"] = base_url.strip()
+
+    clean_base = base_url.strip().rstrip("/")
+    full_mgmt_url = f"{clean_base}/?report_token={org['mgmt_report_token']}" if clean_base else f"?report_token={org['mgmt_report_token']}"
+    st.code(full_mgmt_url)
+
+    col_tok1, col_tok2 = st.columns([1, 3])
+    if col_tok1.button("🔄 تجديد رابط الإدارة"):
+        conn.execute("UPDATE org_settings SET mgmt_report_token=? WHERE id=1", (secrets.token_urlsafe(12),))
+        conn.commit()
+        st.rerun()
+
+    partners_rows = conn.execute("SELECT id, name, phone, share_pct, capital FROM partners ORDER BY id").fetchall()
+    if not partners_rows:
+        st.info("لا يوجد شركاء مسجلون بأرقام جوالات حالياً.")
+    else:
+        for pt in partners_rows:
+            msg = (
+                f"السلام عليكم {pt['name']}،\n"
+                f"رابط تقارير الإدارة (قراءة فقط) لـ {org['name']}:\n"
+                f"{full_mgmt_url}\n"
+                f"نسبتك: {pt['share_pct']}% | رأس المال: {float(pt['capital']):,.2f} {CURRENCY}"
+            )
+            wa_link = build_whatsapp_url(pt["phone"], msg)
+            c1, c2, c3 = st.columns([3, 2, 2])
+            c1.write(f"**{pt['name']}** — `{pt['phone'] or 'بدون رقم'}`")
+            c2.caption(f"نسبة: {pt['share_pct']}%")
+            if normalize_sa_phone(pt["phone"]):
+                c3.link_button("📲 إرسال واتساب", wa_link, use_container_width=True)
+            else:
+                c3.button("رقم غير صالح", disabled=True, key=f"wa_dis_{pt['id']}", use_container_width=True)
+
+    with st.expander("إرسال الرابط إلى رقم واتساب إضافي"):
+        extra_phone = st.text_input("رقم الجوال (مثال: 0500000000)", key="extra_wa_phone")
+        extra_msg = st.text_area(
+            "نص الرسالة",
+            value=f"رابط تقارير الإدارة (قراءة فقط) لـ {org['name']}:\n{full_mgmt_url}",
+            key="extra_wa_msg",
+        )
+        st.link_button("📲 فتح واتساب للرقم الإضافي", build_whatsapp_url(extra_phone, extra_msg), use_container_width=True)
+
+    st.divider()
+    st.subheader("تصفير بيانات التشغيل")
+    confirm_zero = st.checkbox("أؤكد حذف جميع العملاء والسندات والقيود والأرباح والكشوف والشركاء وتصفير الأرصدة")
+    if st.button("🗑️ تصفير البرنامج بالكامل", type="primary", disabled=not confirm_zero):
+        zero_operational_data(conn)
+        st.session_state.pop("last_reports", None)
+        st.success("تم تصفير جميع بيانات التشغيل.")
+        st.rerun()
