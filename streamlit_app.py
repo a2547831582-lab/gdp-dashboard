@@ -47,7 +47,7 @@ CURRENCY = "ر.س"
 KIND_AR = {"receipt": "سند قبض", "payment": "سند صرف"}
 STATUS_AR = {"Draft": "مسودة", "Posted": "مرحّل", "Cancelled": "ملغي"}
 PROVIDER_KIND_AR = {"bank": "بنك", "finance": "شركة تمويل"}
-PAYMENT_TYPE_AR = {"cash": "كاش", "credit": "آجل", "pos": "شبكة"}
+PAYMENT_TYPE_AR = {"cash": "كاش", "credit": "آجل", "pos": "شبكة", "transfer": "تحويل بنكي"}
 
 CORE_ACCOUNT_CODES = {
     "1101", "1102", "1103", "1201",
@@ -80,6 +80,14 @@ FINANCE_SEED = [
     ("جيبي للتمويل (Jeby) - شخصي", "تمويل شخصي", 0.45, 0.3333, 4000.0, 14.20, 60, 1.0, 3000.0, 300000.0),
     ("تمويل الأولى", "التورق الشخصي", 0.45, 0.3333, 5000.0, 7.95, 48, 1.0, 5000.0, 3000000.0),
     ("سلفة للتمويل", "تمويل ميسر", 0.45, 0.3333, 4000.0, 8.90, 36, 1.0, 5000.0, 100000.0),
+]
+
+SERVICES_CATALOG_SEED = [
+    ("أُجور / أذر", "أُجور / أذر", 350.0, "إصدار وتحديث أُجور / أذر"),
+    ("إقامة عامل", "جوازات", 650.0, "تجديد أو إصدار إقامة"),
+    ("نقل كفالة", "قوى / عمالة", 1200.0, "نقل خدمات منشأة"),
+    ("سجل تجاري", "تجارة", 500.0, "إصدار أو تجديد سجل"),
+    ("تعقيب بلدي", "بلديات", 800.0, "متابعة رخص وموافقات"),
 ]
 
 COA_SEED = [
@@ -188,9 +196,7 @@ def normalize_sa_phone(phone: str) -> str:
 def build_whatsapp_url(phone: str, text: str) -> str:
     clean = normalize_sa_phone(phone)
     encoded_text = urllib.parse.quote(text, safe="")
-    if clean:
-        return f"https://wa.me/{clean}?text={encoded_text}"
-    return f"https://wa.me/?text={encoded_text}"
+    return f"https://wa.me/{clean}?text={encoded_text}" if clean else f"https://wa.me/?text={encoded_text}"
 
 
 def get_logo_data_uri(org_row: sqlite3.Row) -> str:
@@ -200,9 +206,7 @@ def get_logo_data_uri(org_row: sqlite3.Row) -> str:
         b64 = ""
     if not b64:
         return ""
-    if b64.startswith("data:image/"):
-        return b64
-    return f"data:image/png;base64,{b64}"
+    return b64 if b64.startswith("data:image/") else f"data:image/png;base64,{b64}"
 
 
 def resolve_office_db_path(office_key: str) -> str:
@@ -219,40 +223,21 @@ def get_conn(db_path: str) -> sqlite3.Connection:
 
 
 def ensure_partner_accounts(conn: sqlite3.Connection, partner_id: int, partner_name: str) -> tuple[str, str]:
-    row = conn.execute(
-        "SELECT capital_acc_code, draw_acc_code FROM partners WHERE id = ?",
-        (int(partner_id),),
-    ).fetchone()
+    row = conn.execute("SELECT capital_acc_code, draw_acc_code FROM partners WHERE id = ?", (int(partner_id),)).fetchone()
     old_cap = row["capital_acc_code"] if row else None
     old_draw = row["draw_acc_code"] if row else None
-
     cap_code = old_cap if old_cap and str(old_cap) != "3100" else f"31{int(partner_id):02d}"
     draw_code = old_draw if old_draw and str(old_draw) != "3200" else f"32{int(partner_id):02d}"
-
     clean_name = str(partner_name).strip()
-    cap_name = f"رأس مال الشريك - {clean_name}"
-    draw_name = f"مسحوبات الشريك - {clean_name}"
-
-    if conn.execute("SELECT code FROM accounts WHERE code = ?", (cap_code,)).fetchone():
-        conn.execute("UPDATE accounts SET name=?, acc_type='حقوق ملكية', bal_type='دائن' WHERE code=?", (cap_name, cap_code))
-    else:
-        conn.execute(
-            "INSERT INTO accounts (code, name, acc_type, bal_type, opening_bal) VALUES (?, ?, 'حقوق ملكية', 'دائن', 0.0)",
-            (cap_code, cap_name),
-        )
-
-    if conn.execute("SELECT code FROM accounts WHERE code = ?", (draw_code,)).fetchone():
-        conn.execute("UPDATE accounts SET name=?, acc_type='حقوق ملكية', bal_type='مدين' WHERE code=?", (draw_name, draw_code))
-    else:
-        conn.execute(
-            "INSERT INTO accounts (code, name, acc_type, bal_type, opening_bal) VALUES (?, ?, 'حقوق ملكية', 'مدين', 0.0)",
-            (draw_code, draw_name),
-        )
-
-    conn.execute(
-        "UPDATE partners SET capital_acc_code = ?, draw_acc_code = ? WHERE id = ?",
-        (cap_code, draw_code, int(partner_id)),
-    )
+    for code, name, bal in [
+        (cap_code, f"رأس مال الشريك - {clean_name}", "دائن"),
+        (draw_code, f"مسحوبات الشريك - {clean_name}", "مدين"),
+    ]:
+        if conn.execute("SELECT code FROM accounts WHERE code = ?", (code,)).fetchone():
+            conn.execute("UPDATE accounts SET name=?, acc_type='حقوق ملكية', bal_type=? WHERE code=?", (name, bal, code))
+        else:
+            conn.execute("INSERT INTO accounts (code, name, acc_type, bal_type, opening_bal) VALUES (?, ?, 'حقوق ملكية', ?, 0.0)", (code, name, bal))
+    conn.execute("UPDATE partners SET capital_acc_code = ?, draw_acc_code = ? WHERE id = ?", (cap_code, draw_code, int(partner_id)))
     return cap_code, draw_code
 
 
@@ -269,22 +254,12 @@ def sync_partner_capital_journal(conn: sqlite3.Connection, partner_id: int, debi
     jv_no = f"قيد-شريك-{int(partner_id):03d}"
     desc = f"إثبات رأس مال الشريك: {p['name']}"
     dr_code = str(debit_acc_code or (existing["debit_code"] if existing else "") or "1102").strip()
-
     if cap > 0:
         if existing:
-            conn.execute(
-                "UPDATE journal_entries SET jv_no=?, debit_code=?, credit_code=?, amount=?, description=?, status='Posted' WHERE id=?",
-                (jv_no, dr_code, cap_acc, cap, desc, int(existing["id"])),
-            )
-            conn.execute(
-                "DELETE FROM journal_entries WHERE source_partner_id = ? AND source_type = 'partner_capital' AND id != ?",
-                (int(partner_id), int(existing["id"])),
-            )
+            conn.execute("UPDATE journal_entries SET jv_no=?, debit_code=?, credit_code=?, amount=?, description=?, status='Posted' WHERE id=?", (jv_no, dr_code, cap_acc, cap, desc, int(existing["id"])))
         else:
             conn.execute(
-                """INSERT INTO journal_entries
-                   (jv_no, j_date, debit_code, credit_code, amount, description, source_type, source_partner_id, status, created_by)
-                   VALUES (?,?,?,?,?,?,'partner_capital',?,'Posted',?)""",
+                "INSERT INTO journal_entries (jv_no, j_date, debit_code, credit_code, amount, description, source_type, source_partner_id, status, created_by) VALUES (?,?,?,?,?,?,'partner_capital',?,'Posted',?)",
                 (jv_no, date.today().isoformat(), dr_code, cap_acc, cap, desc, int(partner_id), str(username)),
             )
     else:
@@ -304,18 +279,12 @@ def sync_partner_withdrawal_journal(conn: sqlite3.Connection, partner_id: int, c
     jv_no = f"قيد-مسحوبات-{int(partner_id):03d}"
     desc = f"إثبات مسحوبات الشريك: {p['name']}"
     cr_code = str(credit_acc_code or (existing["credit_code"] if existing else "") or "1102").strip()
-
     if wd > 0:
         if existing:
-            conn.execute(
-                "UPDATE journal_entries SET jv_no=?, debit_code=?, credit_code=?, amount=?, description=?, status='Posted' WHERE id=?",
-                (jv_no, draw_acc, cr_code, wd, desc, int(existing["id"])),
-            )
+            conn.execute("UPDATE journal_entries SET jv_no=?, debit_code=?, credit_code=?, amount=?, description=?, status='Posted' WHERE id=?", (jv_no, draw_acc, cr_code, wd, desc, int(existing["id"])))
         else:
             conn.execute(
-                """INSERT INTO journal_entries
-                   (jv_no, j_date, debit_code, credit_code, amount, description, source_type, source_partner_id, status, created_by)
-                   VALUES (?,?,?,?,?,?,'partner_draw',?,'Posted',?)""",
+                "INSERT INTO journal_entries (jv_no, j_date, debit_code, credit_code, amount, description, source_type, source_partner_id, status, created_by) VALUES (?,?,?,?,?,?,'partner_draw',?,'Posted',?)",
                 (jv_no, date.today().isoformat(), draw_acc, cr_code, wd, desc, int(partner_id), str(username)),
             )
     else:
@@ -323,16 +292,12 @@ def sync_partner_withdrawal_journal(conn: sqlite3.Connection, partner_id: int, c
 
 
 def sync_all_partners_capital(conn: sqlite3.Connection, debit_acc_code: str = "1102", username: str = "system", force_update: bool = False) -> int:
-    partners = conn.execute("SELECT id, capital, withdrawn FROM partners ORDER BY id").fetchall()
     synced = 0
-    for p in partners:
+    for p in conn.execute("SELECT id, capital, withdrawn FROM partners ORDER BY id").fetchall():
         pid = int(p["id"])
         cap = float(p["capital"] or 0.0)
         wd = float(p["withdrawn"] or 0.0)
-        has_cap_jv = conn.execute(
-            "SELECT id FROM journal_entries WHERE source_partner_id = ? AND source_type = 'partner_capital'",
-            (pid,),
-        ).fetchone() is not None
+        has_cap_jv = conn.execute("SELECT id FROM journal_entries WHERE source_partner_id = ? AND source_type = 'partner_capital'", (pid,)).fetchone() is not None
         if cap > 0 and (force_update or not has_cap_jv):
             sync_partner_capital_journal(conn, pid, debit_acc_code, str(username))
             synced += 1
@@ -348,10 +313,7 @@ def seed_default_partners(conn: sqlite3.Connection, debit_acc_code: str = "1102"
         return 0
     added = 0
     for name, phone, share_pct, capital, withdrawn in DEFAULT_PARTNERS_SEED:
-        cur = conn.execute(
-            "INSERT INTO partners (name, phone, share_pct, capital, withdrawn) VALUES (?,?,?,?,?)",
-            (name, phone, float(share_pct), float(capital), float(withdrawn)),
-        )
+        cur = conn.execute("INSERT INTO partners (name, phone, share_pct, capital, withdrawn) VALUES (?,?,?,?,?)", (name, phone, float(share_pct), float(capital), float(withdrawn)))
         pid = int(cur.lastrowid)
         ensure_partner_accounts(conn, pid, name)
         sync_partner_capital_journal(conn, pid, debit_acc_code, username)
@@ -364,30 +326,27 @@ def ensure_default_providers(conn: sqlite3.Connection) -> None:
     cur = conn.cursor()
     if cur.execute("SELECT COUNT(*) FROM providers").fetchone()[0] == 0:
         for row in BANKS_SEED:
-            cur.execute(
-                "INSERT INTO providers (kind, name, product, gov_dbr, priv_dbr, min_salary, apr, max_months, fee_pct, fee_cap, max_amount, active) VALUES ('bank', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
-                row,
-            )
+            cur.execute("INSERT INTO providers (kind, name, product, gov_dbr, priv_dbr, min_salary, apr, max_months, fee_pct, fee_cap, max_amount, active) VALUES ('bank', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)", row)
         for row in FINANCE_SEED:
-            cur.execute(
-                "INSERT INTO providers (kind, name, product, gov_dbr, priv_dbr, min_salary, apr, max_months, fee_pct, fee_cap, max_amount, active) VALUES ('finance', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
-                row,
-            )
+            cur.execute("INSERT INTO providers (kind, name, product, gov_dbr, priv_dbr, min_salary, apr, max_months, fee_pct, fee_cap, max_amount, active) VALUES ('finance', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)", row)
         return
-
-    jeby_products = [
+    for jp in [
         ("جيبي للتمويل (Jeby) - كاش", "تمويل كاش فوري", 0.45, 0.3333, 4000.0, 18.00, 36, 1.0, 500.0, 50000.0),
         ("جيبي للتمويل (Jeby) - شخصي", "تمويل شخصي", 0.45, 0.3333, 4000.0, 14.20, 60, 1.0, 3000.0, 300000.0),
-    ]
-    for jp in jeby_products:
+    ]:
         exists = cur.execute("SELECT id FROM providers WHERE name = ? LIMIT 1", (jp[0],)).fetchone()
         if not exists:
-            cur.execute(
-                "INSERT INTO providers (kind, name, product, gov_dbr, priv_dbr, min_salary, apr, max_months, fee_pct, fee_cap, max_amount, active) VALUES ('finance', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
-                jp,
-            )
+            cur.execute("INSERT INTO providers (kind, name, product, gov_dbr, priv_dbr, min_salary, apr, max_months, fee_pct, fee_cap, max_amount, active) VALUES ('finance', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)", jp)
         else:
             cur.execute("UPDATE providers SET kind='finance', active=1 WHERE id=?", (int(exists["id"]),))
+
+
+def ensure_default_services(conn: sqlite3.Connection) -> None:
+    if conn.execute("SELECT COUNT(*) FROM service_items").fetchone()[0] == 0:
+        conn.executemany(
+            "INSERT INTO service_items (name, category, default_price, notes, active) VALUES (?,?,?,?,1)",
+            SERVICES_CATALOG_SEED,
+        )
 
 
 def init_db(conn: sqlite3.Connection, office_key: str) -> None:
@@ -398,168 +357,72 @@ def init_db(conn: sqlite3.Connection, office_key: str) -> None:
         """
         CREATE TABLE IF NOT EXISTS org_settings (
             id INTEGER PRIMARY KEY CHECK (id = 1),
-            name TEXT NOT NULL,
-            cr_number TEXT NOT NULL,
-            phone TEXT NOT NULL,
-            address TEXT NOT NULL,
-            mgmt_report_token TEXT NOT NULL,
-            logo_base64 TEXT DEFAULT ''
+            name TEXT NOT NULL, cr_number TEXT NOT NULL, phone TEXT NOT NULL,
+            address TEXT NOT NULL, mgmt_report_token TEXT NOT NULL, logo_base64 TEXT DEFAULT ''
         );
-
         CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            username TEXT UNIQUE NOT NULL,
-            password_hash TEXT NOT NULL,
-            role TEXT NOT NULL,
-            active INTEGER NOT NULL DEFAULT 1,
-            must_change_pw INTEGER NOT NULL DEFAULT 0
+            id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL, role TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, must_change_pw INTEGER NOT NULL DEFAULT 0
         );
-
         CREATE TABLE IF NOT EXISTS accounts (
-            code TEXT PRIMARY KEY,
-            name TEXT NOT NULL,
-            acc_type TEXT NOT NULL,
-            bal_type TEXT NOT NULL,
-            opening_bal REAL NOT NULL DEFAULT 0.0
+            code TEXT PRIMARY KEY, name TEXT NOT NULL, acc_type TEXT NOT NULL, bal_type TEXT NOT NULL, opening_bal REAL NOT NULL DEFAULT 0.0
         );
-
         CREATE TABLE IF NOT EXISTS providers (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            kind TEXT NOT NULL,
-            name TEXT UNIQUE NOT NULL,
-            product TEXT NOT NULL,
-            gov_dbr REAL NOT NULL DEFAULT 0.45,
-            priv_dbr REAL NOT NULL DEFAULT 0.3333,
-            min_salary REAL NOT NULL DEFAULT 4000.0,
-            apr REAL NOT NULL DEFAULT 5.0,
-            max_months INTEGER NOT NULL DEFAULT 60,
-            fee_pct REAL NOT NULL DEFAULT 1.0,
-            fee_cap REAL NOT NULL DEFAULT 5000.0,
-            max_amount REAL NOT NULL DEFAULT 1000000.0,
-            active INTEGER NOT NULL DEFAULT 1
+            id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, name TEXT UNIQUE NOT NULL, product TEXT NOT NULL,
+            gov_dbr REAL NOT NULL DEFAULT 0.45, priv_dbr REAL NOT NULL DEFAULT 0.3333, min_salary REAL NOT NULL DEFAULT 4000.0,
+            apr REAL NOT NULL DEFAULT 5.0, max_months INTEGER NOT NULL DEFAULT 60, fee_pct REAL NOT NULL DEFAULT 1.0,
+            fee_cap REAL NOT NULL DEFAULT 5000.0, max_amount REAL NOT NULL DEFAULT 1000000.0, active INTEGER NOT NULL DEFAULT 1
         );
-
         CREATE TABLE IF NOT EXISTS customers (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            code TEXT UNIQUE NOT NULL,
-            name TEXT NOT NULL,
-            phone TEXT NOT NULL,
-            sector TEXT NOT NULL,
-            salary REAL NOT NULL DEFAULT 0.0,
-            installments REAL NOT NULL DEFAULT 0.0,
-            obligations REAL NOT NULL DEFAULT 0.0,
-            simah TEXT NOT NULL DEFAULT 'منتظم',
-            total_debt REAL NOT NULL DEFAULT 0.0,
-            paid_amount REAL NOT NULL DEFAULT 0.0,
-            entry_date TEXT DEFAULT '',
-            notes TEXT DEFAULT ''
+            id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE NOT NULL, name TEXT NOT NULL, phone TEXT NOT NULL, sector TEXT NOT NULL,
+            salary REAL NOT NULL DEFAULT 0.0, installments REAL NOT NULL DEFAULT 0.0, obligations REAL NOT NULL DEFAULT 0.0,
+            simah TEXT NOT NULL DEFAULT 'منتظم', total_debt REAL NOT NULL DEFAULT 0.0, paid_amount REAL NOT NULL DEFAULT 0.0,
+            entry_date TEXT DEFAULT '', notes TEXT DEFAULT ''
         );
-
+        CREATE TABLE IF NOT EXISTS service_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL, category TEXT NOT NULL DEFAULT 'عام',
+            default_price REAL NOT NULL DEFAULT 0.0, notes TEXT DEFAULT '', active INTEGER NOT NULL DEFAULT 1
+        );
         CREATE TABLE IF NOT EXISTS sales_invoices (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            invoice_no TEXT UNIQUE NOT NULL,
-            inv_date TEXT NOT NULL,
-            customer_name TEXT NOT NULL,
-            service_name TEXT NOT NULL,
-            agent_name TEXT DEFAULT '',
-            agent_phone TEXT DEFAULT '',
-            payment_type TEXT NOT NULL DEFAULT 'cash',
-            gross_amount REAL NOT NULL DEFAULT 0.0,
-            follow_up_deduction REAL NOT NULL DEFAULT 0.0,
-            net_amount REAL NOT NULL DEFAULT 0.0,
-            notes TEXT DEFAULT '',
-            status TEXT NOT NULL DEFAULT 'Posted',
-            created_by TEXT NOT NULL
+            id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_no TEXT UNIQUE NOT NULL, inv_date TEXT NOT NULL,
+            customer_name TEXT NOT NULL, service_name TEXT NOT NULL, agent_name TEXT DEFAULT '', agent_phone TEXT DEFAULT '',
+            payment_type TEXT NOT NULL DEFAULT 'cash', gross_amount REAL NOT NULL DEFAULT 0.0, follow_up_deduction REAL NOT NULL DEFAULT 0.0,
+            net_amount REAL NOT NULL DEFAULT 0.0, notes TEXT DEFAULT '', status TEXT NOT NULL DEFAULT 'Posted', created_by TEXT NOT NULL
         );
-
         CREATE TABLE IF NOT EXISTS vouchers (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            voucher_no TEXT UNIQUE NOT NULL,
-            kind TEXT NOT NULL,
-            v_date TEXT NOT NULL,
-            party TEXT NOT NULL,
-            amount REAL NOT NULL,
-            method TEXT NOT NULL,
-            acc_code TEXT NOT NULL,
-            offset_code TEXT NOT NULL,
-            description TEXT DEFAULT '',
-            status TEXT NOT NULL DEFAULT 'Draft',
-            created_by TEXT NOT NULL
+            id INTEGER PRIMARY KEY AUTOINCREMENT, voucher_no TEXT UNIQUE NOT NULL, kind TEXT NOT NULL, v_date TEXT NOT NULL,
+            party TEXT NOT NULL, amount REAL NOT NULL, method TEXT NOT NULL, acc_code TEXT NOT NULL, offset_code TEXT NOT NULL,
+            description TEXT DEFAULT '', status TEXT NOT NULL DEFAULT 'Draft', created_by TEXT NOT NULL
         );
-
         CREATE TABLE IF NOT EXISTS journal_entries (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            jv_no TEXT UNIQUE NOT NULL,
-            j_date TEXT NOT NULL,
-            debit_code TEXT NOT NULL,
-            credit_code TEXT NOT NULL,
-            amount REAL NOT NULL,
-            description TEXT DEFAULT '',
-            service_name TEXT DEFAULT '',
-            agent_name TEXT DEFAULT '',
-            agent_phone TEXT DEFAULT '',
-            source_type TEXT NOT NULL DEFAULT 'manual',
-            source_voucher_id INTEGER,
-            source_partner_id INTEGER,
-            source_invoice_id INTEGER,
-            status TEXT NOT NULL DEFAULT 'Posted',
-            created_by TEXT NOT NULL
+            id INTEGER PRIMARY KEY AUTOINCREMENT, jv_no TEXT UNIQUE NOT NULL, j_date TEXT NOT NULL,
+            debit_code TEXT NOT NULL, credit_code TEXT NOT NULL, amount REAL NOT NULL, description TEXT DEFAULT '',
+            service_name TEXT DEFAULT '', agent_name TEXT DEFAULT '', agent_phone TEXT DEFAULT '',
+            source_type TEXT NOT NULL DEFAULT 'manual', source_voucher_id INTEGER, source_partner_id INTEGER, source_invoice_id INTEGER,
+            status TEXT NOT NULL DEFAULT 'Posted', created_by TEXT NOT NULL
         );
-
         CREATE TABLE IF NOT EXISTS partners (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            phone TEXT NOT NULL,
-            share_pct REAL NOT NULL,
-            capital REAL NOT NULL DEFAULT 0.0,
-            withdrawn REAL NOT NULL DEFAULT 0.0,
-            capital_acc_code TEXT NOT NULL DEFAULT '3100',
-            draw_acc_code TEXT NOT NULL DEFAULT '3200'
+            id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, phone TEXT NOT NULL, share_pct REAL NOT NULL,
+            capital REAL NOT NULL DEFAULT 0.0, withdrawn REAL NOT NULL DEFAULT 0.0,
+            capital_acc_code TEXT NOT NULL DEFAULT '3100', draw_acc_code TEXT NOT NULL DEFAULT '3200'
         );
-
         CREATE TABLE IF NOT EXISTS customer_profits (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            customer_code TEXT NOT NULL,
-            customer_name TEXT NOT NULL,
-            tx_ref TEXT NOT NULL,
-            realized_date TEXT NOT NULL,
-            profit_amount REAL NOT NULL DEFAULT 0.0,
-            collected_amount REAL NOT NULL DEFAULT 0.0,
-            notes TEXT DEFAULT '',
-            created_by TEXT NOT NULL
+            id INTEGER PRIMARY KEY AUTOINCREMENT, customer_code TEXT NOT NULL, customer_name TEXT NOT NULL, tx_ref TEXT NOT NULL,
+            realized_date TEXT NOT NULL, profit_amount REAL NOT NULL DEFAULT 0.0, collected_amount REAL NOT NULL DEFAULT 0.0,
+            notes TEXT DEFAULT '', created_by TEXT NOT NULL
         );
-
         CREATE TABLE IF NOT EXISTS assessments (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            created_at TEXT NOT NULL,
-            customer_name TEXT NOT NULL,
-            sector TEXT NOT NULL,
-            simah TEXT NOT NULL,
-            salary REAL NOT NULL DEFAULT 0.0,
-            obligations REAL NOT NULL DEFAULT 0.0,
-            dbr_pct REAL NOT NULL DEFAULT 0.0,
-            dbr_cap_pct REAL NOT NULL DEFAULT 45.0,
-            available_installment REAL NOT NULL DEFAULT 0.0,
-            provider_kind TEXT NOT NULL,
-            provider_name TEXT NOT NULL,
-            product TEXT NOT NULL,
-            requested_amount REAL NOT NULL DEFAULT 0.0,
-            max_eligible_amount REAL NOT NULL DEFAULT 0.0,
-            estimated_amount REAL NOT NULL DEFAULT 0.0,
-            months INTEGER NOT NULL DEFAULT 48,
-            apr REAL NOT NULL DEFAULT 0.0,
-            monthly_installment REAL NOT NULL DEFAULT 0.0,
-            admin_fee REAL NOT NULL DEFAULT 0.0,
-            total_profit REAL NOT NULL DEFAULT 0.0,
-            total_repayment REAL NOT NULL DEFAULT 0.0,
-            net_received REAL NOT NULL DEFAULT 0.0,
-            eligible INTEGER NOT NULL DEFAULT 0,
-            status_text TEXT NOT NULL DEFAULT 'غير مؤهل',
-            reason TEXT NOT NULL DEFAULT ''
+            id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, customer_name TEXT NOT NULL, sector TEXT NOT NULL,
+            simah TEXT NOT NULL, salary REAL NOT NULL DEFAULT 0.0, obligations REAL NOT NULL DEFAULT 0.0, dbr_pct REAL NOT NULL DEFAULT 0.0,
+            dbr_cap_pct REAL NOT NULL DEFAULT 45.0, available_installment REAL NOT NULL DEFAULT 0.0, provider_kind TEXT NOT NULL,
+            provider_name TEXT NOT NULL, product TEXT NOT NULL, requested_amount REAL NOT NULL DEFAULT 0.0,
+            max_eligible_amount REAL NOT NULL DEFAULT 0.0, estimated_amount REAL NOT NULL DEFAULT 0.0, months INTEGER NOT NULL DEFAULT 48,
+            apr REAL NOT NULL DEFAULT 0.0, monthly_installment REAL NOT NULL DEFAULT 0.0, admin_fee REAL NOT NULL DEFAULT 0.0,
+            total_profit REAL NOT NULL DEFAULT 0.0, total_repayment REAL NOT NULL DEFAULT 0.0, net_received REAL NOT NULL DEFAULT 0.0,
+            eligible INTEGER NOT NULL DEFAULT 0, status_text TEXT NOT NULL DEFAULT 'غير مؤهل', reason TEXT NOT NULL DEFAULT ''
         );
         """
     )
-
     jv_cols = {r["name"] for r in cur.execute("PRAGMA table_info(journal_entries)").fetchall()}
     for col, ddl in [
         ("service_name", "TEXT DEFAULT ''"),
@@ -575,28 +438,22 @@ def init_db(conn: sqlite3.Connection, office_key: str) -> None:
             "INSERT INTO org_settings (id, name, cr_number, phone, address, mgmt_report_token, logo_base64) VALUES (1, ?, ?, ?, ?, ?, '')",
             (cfg["label"], cfg["cr"], cfg["phone"], cfg["address"], secrets.token_urlsafe(12)),
         )
-
     if cur.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
         cur.executemany(
             "INSERT INTO users (username, password_hash, role, active, must_change_pw) VALUES (?, ?, ?, 1, 0)",
-            [
-                ("admin", hash_pw("Admin@12345"), "مدير النظام"),
-                ("accountant", hash_pw("Accountant@12345"), "محاسب"),
-            ],
+            [("admin", hash_pw("Admin@12345"), "مدير النظام"), ("accountant", hash_pw("Accountant@12345"), "محاسب")],
         )
-
     existing_codes = {r["code"] for r in cur.execute("SELECT code FROM accounts").fetchall()}
     for code, name, acc_type, bal_type, opening_bal in COA_SEED:
         if code not in existing_codes:
-            cur.execute(
-                "INSERT INTO accounts (code, name, acc_type, bal_type, opening_bal) VALUES (?,?,?,?,?)",
-                (code, name, acc_type, bal_type, opening_bal),
-            )
+            cur.execute("INSERT INTO accounts (code, name, acc_type, bal_type, opening_bal) VALUES (?,?,?,?,?)", (code, name, acc_type, bal_type, opening_bal))
 
     if has_partners:
         ensure_default_providers(conn)
         seed_default_partners(conn, debit_acc_code="1102", username="system")
         sync_all_partners_capital(conn, debit_acc_code="1102", username="system", force_update=False)
+    else:
+        ensure_default_services(conn)
     conn.commit()
 
 
@@ -608,20 +465,11 @@ def sync_voucher_journal(conn: sqlite3.Connection, voucher_id: int, username: st
     desc = f"{KIND_AR.get(v['kind'], v['kind'])} رقم {v['voucher_no']} — {v['party']}" + (f" ({v['description']})" if v["description"] else "")
     jv_no = f"قيد-{v['voucher_no']}"
     existing = conn.execute("SELECT id FROM journal_entries WHERE source_voucher_id = ?", (int(voucher_id),)).fetchone()
-
     if v["status"] == "Posted":
         if existing:
-            conn.execute(
-                "UPDATE journal_entries SET jv_no=?, j_date=?, debit_code=?, credit_code=?, amount=?, description=?, status='Posted' WHERE id=?",
-                (jv_no, v["v_date"], dr, cr, float(v["amount"]), desc, int(existing["id"])),
-            )
+            conn.execute("UPDATE journal_entries SET jv_no=?, j_date=?, debit_code=?, credit_code=?, amount=?, description=?, status='Posted' WHERE id=?", (jv_no, v["v_date"], dr, cr, float(v["amount"]), desc, int(existing["id"])))
         else:
-            conn.execute(
-                """INSERT INTO journal_entries
-                   (jv_no, j_date, debit_code, credit_code, amount, description, source_type, source_voucher_id, status, created_by)
-                   VALUES (?,?,?,?,?,?,'voucher',?,'Posted',?)""",
-                (jv_no, v["v_date"], dr, cr, float(v["amount"]), desc, int(voucher_id), username),
-            )
+            conn.execute("INSERT INTO journal_entries (jv_no, j_date, debit_code, credit_code, amount, description, source_type, source_voucher_id, status, created_by) VALUES (?,?,?,?,?,?,'voucher',?,'Posted',?)", (jv_no, v["v_date"], dr, cr, float(v["amount"]), desc, int(voucher_id), username))
     else:
         conn.execute("DELETE FROM journal_entries WHERE source_voucher_id = ?", (int(voucher_id),))
 
@@ -630,13 +478,11 @@ def sync_invoice_journal(conn: sqlite3.Connection, invoice_id: int, username: st
     inv = conn.execute("SELECT * FROM sales_invoices WHERE id = ?", (int(invoice_id),)).fetchone()
     if not inv:
         return
-
     conn.execute("DELETE FROM journal_entries WHERE source_invoice_id = ?", (int(invoice_id),))
     if inv["status"] != "Posted":
         return
-
     pay_type = str(inv["payment_type"] or "cash")
-    dr_code = {"cash": "1101", "pos": "1103", "credit": "1201"}.get(pay_type, "1101")
+    dr_code = {"cash": "1101", "transfer": "1102", "pos": "1103", "credit": "1201"}.get(pay_type, "1101")
     net_amt = float(inv["net_amount"] or 0.0)
     ded_amt = float(inv["follow_up_deduction"] or 0.0)
     svc = str(inv["service_name"] or "")
@@ -645,22 +491,15 @@ def sync_invoice_journal(conn: sqlite3.Connection, invoice_id: int, username: st
     pay_ar = PAYMENT_TYPE_AR.get(pay_type, pay_type)
 
     if net_amt > 0:
-        desc_main = f"فاتورة مبيعات {inv['invoice_no']} ({pay_ar}) — {inv['customer_name']} — خدمة: {svc}"
-        if ag_name:
-            desc_main += f" | معقب: {ag_name}"
+        desc_main = f"فاتورة مبيعات {inv['invoice_no']} ({pay_ar}) — {inv['customer_name']} — خدمة: {svc}" + (f" | معقب: {ag_name}" if ag_name else "")
         conn.execute(
-            """INSERT INTO journal_entries
-               (jv_no, j_date, debit_code, credit_code, amount, description, service_name, agent_name, agent_phone, source_type, source_invoice_id, status, created_by)
-               VALUES (?,?,?,?,?,?,?,?,?,'sales_invoice',?,'Posted',?)""",
+            "INSERT INTO journal_entries (jv_no, j_date, debit_code, credit_code, amount, description, service_name, agent_name, agent_phone, source_type, source_invoice_id, status, created_by) VALUES (?,?,?,?,?,?,?,?,?,'sales_invoice',?,'Posted',?)",
             (f"قيد-{inv['invoice_no']}", inv["inv_date"], dr_code, "4101", net_amt, desc_main, svc, ag_name, ag_phone, int(invoice_id), username),
         )
-
     if ded_amt > 0:
         desc_ded = f"خصم مبلغ التعقيب — فاتورة {inv['invoice_no']} — خدمة: {svc} | معقب: {ag_name or '—'}"
         conn.execute(
-            """INSERT INTO journal_entries
-               (jv_no, j_date, debit_code, credit_code, amount, description, service_name, agent_name, agent_phone, source_type, source_invoice_id, status, created_by)
-               VALUES (?,?,?,?,?,?,?,?,?,'follow_up_deduction',?,'Posted',?)""",
+            "INSERT INTO journal_entries (jv_no, j_date, debit_code, credit_code, amount, description, service_name, agent_name, agent_phone, source_type, source_invoice_id, status, created_by) VALUES (?,?,?,?,?,?,?,?,?,'follow_up_deduction',?,'Posted',?)",
             (f"قيد-تعقيب-{inv['invoice_no']}", inv["inv_date"], "5103", "2102", ded_amt, desc_ded, svc, ag_name, ag_phone, int(invoice_id), username),
         )
 
@@ -668,13 +507,8 @@ def sync_invoice_journal(conn: sqlite3.Connection, invoice_id: int, username: st
 def zero_operational_data(conn: sqlite3.Connection) -> None:
     conn.executescript(
         """
-        DELETE FROM journal_entries;
-        DELETE FROM vouchers;
-        DELETE FROM sales_invoices;
-        DELETE FROM customers;
-        DELETE FROM customer_profits;
-        DELETE FROM assessments;
-        DELETE FROM partners;
+        DELETE FROM journal_entries; DELETE FROM vouchers; DELETE FROM sales_invoices;
+        DELETE FROM customers; DELETE FROM customer_profits; DELETE FROM assessments; DELETE FROM partners;
         DELETE FROM accounts WHERE (code LIKE '31__' OR code LIKE '32__') AND code NOT IN ('3100', '3200');
         UPDATE accounts SET opening_bal = 0.0;
         """
@@ -694,7 +528,6 @@ def compute_balances(conn: sqlite3.Connection) -> dict[str, float]:
 
     for j in conn.execute("SELECT debit_code, credit_code, amount FROM journal_entries WHERE status='Posted'"):
         post(j["debit_code"], j["credit_code"], float(j["amount"]))
-
     return bals
 
 
@@ -702,24 +535,10 @@ def build_services_report(conn: sqlite3.Connection) -> pd.DataFrame:
     df_inv = pd.read_sql_query("SELECT * FROM sales_invoices WHERE status='Posted' ORDER BY id DESC", conn)
     if df_inv.empty:
         return pd.DataFrame()
-    df_inv["نوع الدفع"] = df_inv["payment_type"].map(lambda k: PAYMENT_TYPE_AR.get(k, k))
     grouped = (
         df_inv.groupby(["service_name", "agent_name", "agent_phone"], dropna=False, as_index=False)
-        .agg(
-            عدد_الفواتير=("id", "count"),
-            إجمالي_الخدمة=("gross_amount", "sum"),
-            خصم_التعقيب=("follow_up_deduction", "sum"),
-            الصافي=("net_amount", "sum"),
-        )
-        .rename(columns={
-            "service_name": "اسم الخدمة",
-            "agent_name": "اسم المعقب",
-            "agent_phone": "جوال المعقب",
-            "عدد_الفواتير": "عدد الفواتير",
-            "إجمالي_الخدمة": "إجمالي الخدمة",
-            "خصم_التعقيب": "خصم التعقيب",
-            "الصافي": "صافي الإيراد",
-        })
+        .agg(عدد_الفواتير=("id", "count"), إجمالي_الخدمة=("gross_amount", "sum"), خصم_التعقيب=("follow_up_deduction", "sum"), الصافي=("net_amount", "sum"))
+        .rename(columns={"service_name": "اسم الخدمة", "agent_name": "اسم المعقب", "agent_phone": "جوال المعقب", "عدد_الفواتير": "عدد الفواتير", "إجمالي_الخدمة": "إجمالي الخدمة", "خصم_التعقيب": "خصم التعقيب", "الصافي": "صافي الإيراد"})
     )
     for col in ("إجمالي الخدمة", "خصم التعقيب", "صافي الإيراد"):
         grouped[col] = grouped[col].round(2)
@@ -736,48 +555,22 @@ def build_trial_balance(conn: sqlite3.Connection, bals: dict[str, float]) -> pd.
         close_bal = float(bals.get(code, 0.0))
         close_dr = max(0.0, close_bal) if a["bal_type"] == "مدين" else max(0.0, -close_bal)
         close_cr = max(0.0, close_bal) if a["bal_type"] == "دائن" else max(0.0, -close_bal)
-        rows.append({
-            "رقم الحساب": code,
-            "اسم الحساب": a["name"],
-            "التصنيف": a["acc_type"],
-            "الرصيد الافتتاحي": round(float(a["opening_bal"]), 2),
-            "حركة مدين": round(float(dr_mv), 2),
-            "حركة دائن": round(float(cr_mv), 2),
-            "رصيد ختامي مدين": round(close_dr, 2),
-            "رصيد ختامي دائن": round(close_cr, 2),
-        })
+        rows.append({"رقم الحساب": code, "اسم الحساب": a["name"], "التصنيف": a["acc_type"], "الرصيد الافتتاحي": round(float(a["opening_bal"]), 2), "حركة مدين": round(float(dr_mv), 2), "حركة دائن": round(float(cr_mv), 2), "رصيد ختامي مدين": round(close_dr, 2), "رصيد ختامي دائن": round(close_cr, 2)})
     return pd.DataFrame(rows)
 
 
 def build_ledger(conn: sqlite3.Connection, code: str, bal_type: str, opening_bal: float) -> pd.DataFrame:
     jvs = conn.execute(
-        """SELECT j_date, jv_no, description, service_name, agent_name, agent_phone, debit_code, credit_code, amount
-           FROM journal_entries
-           WHERE status='Posted' AND (debit_code=? OR credit_code=?)
-           ORDER BY j_date ASC, id ASC""",
+        "SELECT j_date, jv_no, description, service_name, agent_name, agent_phone, debit_code, credit_code, amount FROM journal_entries WHERE status='Posted' AND (debit_code=? OR credit_code=?) ORDER BY j_date ASC, id ASC",
         (code, code),
     ).fetchall()
     running = float(opening_bal)
-    rows = [{
-        "التاريخ": "—", "رقم القيد": "افتتاحي", "البيان": "رصيد افتتاحي",
-        "الخدمة": "—", "المعقب": "—", "جوال المعقب": "—",
-        "مدين": 0.0, "دائن": 0.0, "الرصيد التراكمي": round(running, 2),
-    }]
+    rows = [{"التاريخ": "—", "رقم القيد": "افتتاحي", "البيان": "رصيد افتتاحي", "الخدمة": "—", "المعقب": "—", "جوال المعقب": "—", "مدين": 0.0, "دائن": 0.0, "الرصيد التراكمي": round(running, 2)}]
     for j in jvs:
         dr = float(j["amount"]) if j["debit_code"] == code else 0.0
         cr = float(j["amount"]) if j["credit_code"] == code else 0.0
         running += (dr - cr) if bal_type == "مدين" else (cr - dr)
-        rows.append({
-            "التاريخ": j["j_date"],
-            "رقم القيد": j["jv_no"],
-            "البيان": j["description"],
-            "الخدمة": j["service_name"] or "—",
-            "المعقب": j["agent_name"] or "—",
-            "جوال المعقب": j["agent_phone"] or "—",
-            "مدين": round(dr, 2),
-            "دائن": round(cr, 2),
-            "الرصيد التراكمي": round(running, 2),
-        })
+        rows.append({"التاريخ": j["j_date"], "رقم القيد": j["jv_no"], "البيان": j["description"], "الخدمة": j["service_name"] or "—", "المعقب": j["agent_name"] or "—", "جوال المعقب": j["agent_phone"] or "—", "مدين": round(dr, 2), "دائن": round(cr, 2), "الرصيد التراكمي": round(running, 2)})
     return pd.DataFrame(rows)
 
 
@@ -789,54 +582,40 @@ def _allocate_partner_shares(amount: float, partner_rows: list[sqlite3.Row]) -> 
         return [0.0 for _ in partner_rows]
     shares = [round(amount * (float(pt["share_pct"] or 0.0) / total_pct), 2) for pt in partner_rows]
     if abs(total_pct - 100.0) <= 0.05 and shares:
-        diff = round(amount - sum(shares), 2)
-        shares[-1] = round(shares[-1] + diff, 2)
+        shares[-1] = round(shares[-1] + round(amount - sum(shares), 2), 2)
     return shares
 
 
-def build_customer_profit_reports(conn: sqlite3.Connection, fallback_profit_pct: float = 100.0) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+def build_customer_profit_reports(conn: sqlite3.Connection, fallback_profit_pct: float = 100.0) -> tuple[pd.DataFrame, pd.DataFrame]:
     df_c = pd.read_sql_query("SELECT * FROM customers ORDER BY id ASC", conn)
     pt_rows = conn.execute("SELECT * FROM partners ORDER BY id ASC").fetchall()
     df_cp = pd.read_sql_query("SELECT * FROM customer_profits ORDER BY id ASC", conn)
     profit_by_code = {}
-    if not df_cp.empty:
-        for _, cp in df_cp.iterrows():
-            cc = str(cp["customer_code"] or "").strip()
-            entry = profit_by_code.setdefault(cc, {"collected": 0.0, "profit": 0.0})
-            entry["collected"] += float(cp["collected_amount"] or 0.0)
-            entry["profit"] += float(cp["profit_amount"] or 0.0)
-
-    partner_totals = {
-        int(pt["id"]): {
-            "الشريك": pt["name"], "النسبة %": float(pt["share_pct"] or 0.0),
-            "رأس المال": round(float(pt["capital"] or 0.0), 2),
-            "المسحوبات": round(float(pt["withdrawn"] or 0.0), 2),
-            "إجمالي الحصص": 0.0, "صافي مستحق الأرباح": 0.0,
-        }
-        for pt in pt_rows
-    }
+    for _, cp in df_cp.iterrows():
+        cc = str(cp["customer_code"] or "").strip()
+        e = profit_by_code.setdefault(cc, {"collected": 0.0, "profit": 0.0})
+        e["collected"] += float(cp["collected_amount"] or 0.0)
+        e["profit"] += float(cp["profit_amount"] or 0.0)
+    pt_tot = {int(pt["id"]): {"الشريك": pt["name"], "النسبة %": float(pt["share_pct"] or 0.0), "رأس المال": round(float(pt["capital"] or 0.0), 2), "المسحوبات": round(float(pt["withdrawn"] or 0.0), 2), "إجمالي الحصص": 0.0, "صافي مستحق الأرباح": 0.0} for pt in pt_rows}
     cust_rows = []
     for _, c in df_c.iterrows():
         cc = str(c["code"] or "").strip()
         rec = profit_by_code.get(cc, {"collected": 0.0, "profit": 0.0})
         eff_paid = max(float(c["paid_amount"] or 0.0), float(rec["collected"]))
         eff_prof = float(rec["profit"]) if float(rec["profit"]) > 0 else round(eff_paid * (fallback_profit_pct / 100.0), 2)
-        row_dict = {"الرمز": cc, "العميل": c["name"], "المدفوع": round(eff_paid, 2), "الربح من المدفوع": round(eff_prof, 2)}
+        row_d = {"الرمز": cc, "العميل": c["name"], "المدفوع": round(eff_paid, 2), "الربح من المدفوع": round(eff_prof, 2)}
         for pt, sh in zip(pt_rows, _allocate_partner_shares(eff_prof, pt_rows)):
-            row_dict[f"حصة {pt['name']}"] = sh
-            partner_totals[int(pt["id"])]["إجمالي الحصص"] = round(float(partner_totals[int(pt["id"])]["إجمالي الحصص"]) + sh, 2)
-        cust_rows.append(row_dict)
-
-    for pid, pt_sum in partner_totals.items():
-        pt_sum["صافي مستحق الأرباح"] = round(float(pt_sum["إجمالي الحصص"]) - float(pt_sum["المسحوبات"]), 2)
-
-    return pd.DataFrame(cust_rows), pd.DataFrame(list(partner_totals.values())) if partner_totals else pd.DataFrame(), pd.DataFrame()
+            row_d[f"حصة {pt['name']}"] = sh
+            pt_tot[int(pt["id"])]["إجمالي الحصص"] = round(float(pt_tot[int(pt["id"])]["إجمالي الحصص"]) + sh, 2)
+        cust_rows.append(row_d)
+    for pid, s in pt_tot.items():
+        s["صافي مستحق الأرباح"] = round(float(s["إجمالي الحصص"]) - float(s["المسحوبات"]), 2)
+    return pd.DataFrame(cust_rows), pd.DataFrame(list(pt_tot.values())) if pt_tot else pd.DataFrame()
 
 
 def calc_eligibility(customer_name: str, sector: str, simah: str, salary: float, obligations: float, req_amt: float, months: int, p: sqlite3.Row) -> dict:
     dbr_cap = float(p["gov_dbr"]) if sector in ("حكومي", "متقاعد") else float(p["priv_dbr"])
     avail_inst = max(0.0, float(salary) * dbr_cap - float(obligations))
-    dbr_pct = (float(obligations) / float(salary) * 100.0) if salary > 0 else 0.0
     eff_m = max(1, min(int(months), int(p["max_months"])))
     r = (float(p["apr"]) / 100.0) / 12.0
     factor = ((1.0 - (1.0 + r) ** (-eff_m)) / r) if r > 0 else float(eff_m)
@@ -844,52 +623,44 @@ def calc_eligibility(customer_name: str, sector: str, simah: str, salary: float,
     ok = (float(salary) >= float(p["min_salary"])) and (simah != "متعثر") and (avail_inst > 0) and (float(req_amt) <= float(p["max_amount"]))
     est_amt = min(float(req_amt) if req_amt > 0 else max_elig, max_elig, float(p["max_amount"])) if ok else 0.0
     m_inst = (est_amt / factor) if (factor > 0 and est_amt > 0) else 0.0
-    fee = min(est_amt * float(p["fee_pct"]) / 100.0, float(p["fee_cap"]))
-    total_repay = m_inst * eff_m
-    return {
-        "created_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
-        "customer_name": customer_name, "sector": sector, "simah": simah,
-        "salary": round(float(salary), 2), "obligations": round(float(obligations), 2),
-        "dbr_pct": round(dbr_pct, 2), "dbr_cap_pct": round(dbr_cap * 100.0, 2),
-        "available_installment": round(avail_inst, 2),
-        "provider_kind": "بنك" if p["kind"] == "bank" else "شركة تمويل",
-        "provider_name": p["name"], "product": p["product"],
-        "requested_amount": round(float(req_amt), 2), "max_eligible_amount": round(max_elig, 2),
-        "estimated_amount": round(est_amt, 2), "months": eff_m, "apr": float(p["apr"]),
-        "monthly_installment": round(m_inst, 2), "admin_fee": round(fee, 2),
-        "total_profit": round(max(0.0, total_repay - est_amt), 2),
-        "total_repayment": round(total_repay, 2), "net_received": round(max(0.0, est_amt - fee), 2),
-        "eligible": 1 if ok else 0, "status_text": "مؤهل" if ok else "غير مؤهل",
-        "reason": "مستوفٍ للمعايير" if ok else "غير مستوفٍ للحد الأدنى أو التحمل أو السقف",
-    }
+    return {"provider_name": p["name"], "product": p["product"], "estimated_amount": round(est_amt, 2), "monthly_installment": round(m_inst, 2)}
 
 
 def apply_style() -> None:
     st.markdown(
         f"""
         <style>
-            @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800;900&display=swap');
-            html, body, [class*="css"] {{ font-family: 'Cairo', 'Tahoma', sans-serif; direction: rtl; text-align: right; font-variant-numeric: tabular-nums; }}
+            @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800;900&family=IBM+Plex+Sans+Arabic:wght@500;600;700&display=swap');
+            html, body, [class*="css"] {{ font-family: 'Cairo', 'IBM Plex Sans Arabic', 'Tahoma', sans-serif; font-weight: 700; direction: rtl; text-align: right; font-variant-numeric: tabular-nums; }}
             .c-ico {{ display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }}
             .c-ico svg {{ width: 100%; height: 100%; }}
             .stApp {{ background: linear-gradient(180deg, #F5F3FF 0%, #EDE9FE 55%, #E6E0FA 100%); color: #0B1F33; }}
-            .kingdom-banner {{ width: 100%; height: 120px; border-radius: 14px; border: 1.5px solid #A78BFA; background: url("{KINGDOM_TOWER_BANNER_URI}") center bottom / cover no-repeat; margin-bottom: 12px; }}
+            .block-container {{ padding-top: 1.05rem !important; padding-bottom: 2.0rem !important; max-width: 1440px !important; }}
+            .kingdom-banner {{ width: 100%; height: 128px; border-radius: 14px; border: 1.5px solid #A78BFA; box-shadow: 0 8px 22px rgba(76, 29, 149, 0.16); background: url("{KINGDOM_TOWER_BANNER_URI}") center bottom / cover no-repeat; margin-bottom: 12px; }}
+            header[data-testid="stHeader"] {{ background: linear-gradient(90deg, #4C1D95 0%, #6D28D9 55%, #5B21B6 100%) !important; height: 2.35rem !important; border-bottom: 2px solid #C4B5FD !important; }}
             [data-testid="stSidebar"] {{ background: linear-gradient(180deg, #3B0764 0%, #4C1D95 52%, #5B21B6 100%); border-left: 2px solid #A78BFA; }}
             [data-testid="stSidebar"] * {{ color: #F5F3FF !important; font-weight: 800 !important; }}
-            .hdr {{ background: #FFFFFF; color: #2E1065; padding: 12px 18px; border-radius: 12px; border: 1px solid #C4B5FD; border-right: 6px solid #6D28D9; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }}
-            .hdr-title {{ display: flex; align-items: center; gap: 10px; margin: 0; font-size: 20px; font-weight: 900; }}
-            .kpi-row {{ display: grid; grid-template-columns: repeat(4, minmax(160px, 1fr)); gap: 12px; margin: 8px 0 14px; }}
-            .kpi-card {{ border-radius: 12px; padding: 15px 18px; color: #FFFFFF; display: flex; justify-content: space-between; align-items: center; }}
-            .kpi-teal {{ background: linear-gradient(135deg, #0D9488, #0F766E); }}
-            .kpi-blue {{ background: linear-gradient(135deg, #0284C7, #0369A1); }}
-            .kpi-navy {{ background: linear-gradient(135deg, #1E3A8A, #172554); }}
-            .kpi-indigo {{ background: linear-gradient(135deg, #6D28D9, #4C1D95); }}
-            .kpi-val {{ font-size: 21px; font-weight: 900; margin-top: 3px; }}
-            .report-sheet {{ background: #FFFFFF; border: 1px solid #DDD6FE; border-radius: 12px; padding: 14px 16px; margin: 8px 0 12px; overflow-x: auto; }}
-            .report-table {{ width: 100%; border-collapse: collapse; font-size: 13px; }}
-            .report-table thead th {{ background: #F5F3FF; color: #2E1065; padding: 9px 10px; border-bottom: 2px solid #A78BFA; text-align: right; }}
-            .report-table tbody td {{ padding: 8px 10px; border-bottom: 1px solid #EDE9FE; text-align: right; }}
-            .report-table tbody tr.total-row td {{ background: #EDE9FE; font-weight: 900; border-top: 2px solid #7C3AED; }}
+            [data-testid="stSidebar"] .stButton > button {{ background: #FFFFFF !important; color: #2E1065 !important; border: 1px solid #DDD6FE !important; border-radius: 8px !important; font-weight: 900 !important; }}
+            [data-testid="stSidebar"] .stButton > button:hover {{ background: #F5F3FF !important; border-color: #C4B5FD !important; }}
+            .sb-brand {{ display: flex; align-items: center; gap: 8px; padding: 6px 2px 10px; border-bottom: 1.5px solid rgba(221, 214, 254, 0.35); margin-bottom: 10px; color: #FFFFFF; font-weight: 900; font-size: 14.5px; }}
+            .hdr {{ background: linear-gradient(90deg, #FFFFFF 0%, #F5F3FF 100%); color: #0B1F33; padding: 13px 18px; border-radius: 12px; border: 1px solid #C4B5FD; border-right: 6px solid #6D28D9; box-shadow: 0 4px 14px rgba(76, 29, 149, 0.09); margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }}
+            .hdr-title {{ display: flex; align-items: center; gap: 10px; margin: 0; font-size: 21px; font-weight: 900; color: #2E1065; }}
+            .kpi-row {{ display: grid; grid-template-columns: repeat(4, minmax(170px, 1fr)); gap: 12px; margin: 8px 0 14px; }}
+            .kpi-card {{ border-radius: 12px; padding: 16px 18px; color: #FFFFFF; box-shadow: 0 6px 16px rgba(46, 16, 101, 0.18); display: flex; justify-content: space-between; align-items: center; }}
+            .kpi-teal {{ background: linear-gradient(135deg, #0D9488 0%, #0F766E 100%); }}
+            .kpi-blue {{ background: linear-gradient(135deg, #0284C7 0%, #0369A1 100%); }}
+            .kpi-navy {{ background: linear-gradient(135deg, #1E3A8A 0%, #172554 100%); }}
+            .kpi-indigo {{ background: linear-gradient(135deg, #6D28D9 0%, #4C1D95 100%); }}
+            .kpi-val {{ font-size: 22px; font-weight: 900; margin-top: 3px; }}
+            .svc-card {{ background: #FFFFFF; border: 1.5px solid #C4B5FD; border-top: 4px solid #6D28D9; border-radius: 12px; padding: 12px 14px; box-shadow: 0 4px 12px rgba(76, 29, 149, 0.08); margin-bottom: 8px; }}
+            .svc-title {{ font-size: 15px; font-weight: 900; color: #2E1065; margin-bottom: 4px; }}
+            .svc-price {{ font-size: 14px; font-weight: 900; color: #0F766E; }}
+            .svc-cat {{ font-size: 12px; color: #475569; }}
+            .report-sheet {{ background: #FFFFFF; border: 1px solid #DDD6FE; border-radius: 12px; padding: 18px 20px; margin: 10px 0 14px; overflow-x: auto; }}
+            .report-table {{ width: 100%; border-collapse: collapse; font-size: 13.5px; }}
+            .report-table thead th {{ background: #F5F3FF; color: #2E1065; font-weight: 900; padding: 11px 12px; border-bottom: 2px solid #A78BFA; text-align: right; }}
+            .report-table tbody td {{ padding: 10px 12px; border-bottom: 1px solid #EDE9FE; color: #1E293B; font-weight: 700; text-align: right; }}
+            .report-table tbody tr.total-row td {{ background: #EDE9FE; color: #2E1065; font-weight: 900; border-top: 2px solid #7C3AED; }}
         </style>
         """,
         unsafe_allow_html=True,
@@ -953,13 +724,25 @@ def render_printable_sheet(title: str, org_row: sqlite3.Row, body_html: str) -> 
 
 def render_print_toolbar(title: str, org_row: sqlite3.Row, body_html: str, prefix: str) -> None:
     sheet_html = render_printable_sheet(title, org_row, body_html)
-    st.download_button("⬇️ تحميل للطباعة (HTML)", sheet_html.encode("utf-8"), f"{prefix}.html", "text/html", key=f"dl_{prefix}_{title}")
+    b64_html = base64.b64encode(sheet_html.encode("utf-8")).decode("ascii")
+    col1, col2 = st.columns([1.4, 1.4])
+    with col1:
+        components.html(
+            f"""<div dir="rtl"><button onclick="var w=window.open('','_blank');if(w){{w.document.open();w.document.write(decodeURIComponent(escape(atob('{b64_html}'))));w.document.close();w.focus();setTimeout(function(){{w.print();}},300);}}"
+            style="width:100%;background:linear-gradient(135deg,#6D28D9 0%,#4C1D95 100%);color:#FFF;border:none;border-radius:8px;padding:9px 14px;font-weight:900;cursor:pointer;font-family:'Cairo',sans-serif;">
+            🖨️ طباعة التقرير (توقيع المحاسب والمدير)</button></div>""",
+            height=48,
+        )
+    with col2:
+        st.download_button("⬇️ تحميل للطباعة (HTML)", sheet_html.encode("utf-8"), f"{prefix}.html", "text/html", use_container_width=True, key=f"dl_{prefix}_{title}")
 
 
 apply_style()
 st.session_state.setdefault("office_key", "debt")
 st.session_state.setdefault("user", None)
 st.session_state.setdefault("nav_key", "dashboard")
+st.session_state.setdefault("selected_svc_name", "أُجور / أذر")
+st.session_state.setdefault("selected_svc_price", 350.0)
 
 office_key = st.session_state.office_key
 office_cfg = OFFICES.get(office_key, OFFICES["debt"])
@@ -974,17 +757,14 @@ if st.session_state.user is None:
     st.markdown('<div class="kingdom-banner"></div>', unsafe_allow_html=True)
     st.markdown(f'<div class="hdr"><h3 class="hdr-title">{icon_svg("providers", 22)}<span>منظومة إدارة المكاتب المحاسبية</span></h3><small>فصل قاعدة بيانات مستقل لكل مكتب</small></div>', unsafe_allow_html=True)
     picked_office = st.radio(
-        "اختر المكتب للدخول",
-        ["debt", "services"],
+        "اختر المكتب للدخول", ["debt", "services"],
         index=0 if office_key == "debt" else 1,
-        format_func=lambda k: OFFICES[k]["label"],
-        horizontal=True,
+        format_func=lambda k: OFFICES[k]["label"], horizontal=True,
     )
     if picked_office != office_key:
         st.session_state.office_key = picked_office
         st.session_state.nav_key = "dashboard"
         st.rerun()
-
     st.info("الدخول: `admin` / `Admin@12345` أو `accountant` / `Accountant@12345`")
     with st.form("login"):
         u = st.text_input("اسم المستخدم", value="admin")
@@ -1002,37 +782,23 @@ user = st.session_state.user
 
 if has_partners:
     NAV = [
-        ("dashboard", "لوحة التحكم"),
-        ("customers", "العملاء"),
-        ("eligibility", "كشف أهلية التمويل"),
-        ("providers", "البنوك وشركات التمويل"),
-        ("vouchers", "السندات ومراجعتها"),
-        ("treasury", "الصندوق والبنك والشبكة"),
-        ("journals", "القيود اليومية"),
-        ("accounts", "شجرة الحسابات"),
-        ("reports", "التقارير المالية"),
-        ("partners", "الشركاء وتقرير الأرباح"),
-        ("settings", "الإعدادات ورابط الإدارة"),
+        ("dashboard", "لوحة التحكم"), ("customers", "العملاء"), ("eligibility", "كشف أهلية التمويل"),
+        ("providers", "البنوك وشركات التمويل"), ("vouchers", "السندات ومراجعتها"), ("treasury", "الصندوق والبنك والشبكة"),
+        ("journals", "القيود اليومية"), ("accounts", "شجرة الحسابات"), ("reports", "التقارير المالية"),
+        ("partners", "الشركاء وتقرير الأرباح"), ("settings", "الإعدادات ورابط الإدارة"),
     ]
 else:
     NAV = [
-        ("dashboard", "لوحة التحكم"),
-        ("invoices", "فاتورة مبيعات"),
-        ("customers", "العملاء"),
-        ("vouchers", "السندات ومراجعتها"),
-        ("treasury", "الصندوق والبنك والشبكة"),
-        ("journals", "القيود اليومية"),
-        ("accounts", "شجرة الحسابات"),
-        ("reports", "التقارير المالية وتقرير الخدمات"),
-        ("settings", "الإعدادات ورابط الإدارة"),
+        ("dashboard", "لوحة التحكم"), ("invoices", "فاتورة مبيعات"), ("customers", "العملاء"),
+        ("vouchers", "السندات ومراجعتها"), ("treasury", "الصندوق والبنك والشبكة"), ("journals", "القيود اليومية"),
+        ("accounts", "شجرة الحسابات"), ("reports", "التقارير المالية وتقرير الخدمات"), ("settings", "الإعدادات ورابط الإدارة"),
     ]
 
-valid_nav_keys = {k for k, _ in NAV}
-if st.session_state.nav_key not in valid_nav_keys:
+if st.session_state.nav_key not in {k for k, _ in NAV}:
     st.session_state.nav_key = "dashboard"
 
 with st.sidebar:
-    st.markdown(f"<div style='font-weight:900;font-size:15px;padding-bottom:8px;border-bottom:1px solid #A78BFA;'>{html.escape(org['name'])}</div>", unsafe_allow_html=True)
+    st.markdown(f'<div class="sb-brand">{icon_svg("providers", 19)}<span>{html.escape(org["name"])}</span></div>', unsafe_allow_html=True)
     for k, lbl in NAV:
         prefix = "▸ " if st.session_state.nav_key == k else ""
         if st.button(f"{prefix}{lbl}", key=f"nav_{k}", use_container_width=True):
@@ -1062,30 +828,87 @@ if nav == "dashboard":
         """,
         unsafe_allow_html=True,
     )
-    if not has_partners:
-        st.subheader("تقرير الخدمات / الأصناف والمعقبين")
-        df_svc = build_services_report(conn)
-        render_classic_report_table(df_svc, "لا توجد فواتير خدمات مرحلة بعد", show_total_nums=True)
-    else:
-        _, df_pt_sum, _ = build_customer_profit_reports(conn)
+    if has_partners:
+        _, df_pt_sum = build_customer_profit_reports(conn)
         render_classic_report_table(df_pt_sum, "لا يوجد شركاء", show_total_nums=True)
+    else:
+        render_classic_report_table(build_services_report(conn), "لا توجد فواتير خدمات مرحلة بعد", show_total_nums=True)
 
 elif nav == "invoices" and not has_partners:
+    st.subheader("بطاقات الخدمات / الأصناف (انقر لاختيار الخدمة في الفاتورة)")
+    svc_rows = conn.execute("SELECT * FROM service_items WHERE active=1 ORDER BY id ASC").fetchall()
+    if svc_rows:
+        cols = st.columns(min(4, len(svc_rows)))
+        for idx, sr in enumerate(svc_rows):
+            with cols[idx % len(cols)]:
+                st.markdown(
+                    f"""<div class="svc-card">
+                        <div class="svc-title">{html.escape(sr['name'])}</div>
+                        <div class="svc-cat">{html.escape(sr['category'])}</div>
+                        <div class="svc-price">{float(sr['default_price']):,.2f} {CURRENCY}</div>
+                    </div>""",
+                    unsafe_allow_html=True,
+                )
+                if st.button(f"اختيار: {sr['name']}", key=f"pick_svc_{sr['id']}", use_container_width=True):
+                    st.session_state.selected_svc_name = str(sr["name"])
+                    st.session_state.selected_svc_price = float(sr["default_price"])
+                    st.rerun()
+
+    with st.expander("إدارة الخدمات / الأصناف (إضافة — تعديل — حذف — طباعة)", expanded=False):
+        st_add, st_edit, st_del = st.tabs(["إضافة خدمة", "تعديل خدمة", "حذف خدمة"])
+        df_svc_items = pd.read_sql_query("SELECT * FROM service_items ORDER BY id ASC", conn)
+        with st_add:
+            with st.form("svc_add_f", clear_on_submit=True):
+                a1, a2, a3, a4 = st.columns(4)
+                sname = a1.text_input("اسم الخدمة")
+                scat = a2.selectbox("التصنيف", ["أُجور / أذر", "جوازات", "قوى / عمالة", "تجارة", "بلديات", "عام"])
+                sprice = a3.number_input("السعر الافتراضي", min_value=0.0, value=0.0, step=50.0)
+                snotes = a4.text_input("ملاحظات")
+                if st.form_submit_button("إضافة الخدمة") and sname.strip():
+                    try:
+                        conn.execute("INSERT INTO service_items (name, category, default_price, notes, active) VALUES (?,?,?,?,1)", (sname.strip(), scat, float(sprice), snotes.strip()))
+                        conn.commit()
+                        st.rerun()
+                    except sqlite3.IntegrityError:
+                        conn.rollback()
+                        st.error("اسم الخدمة موجود مسبقاً.")
+        with st_edit:
+            if not df_svc_items.empty:
+                sid_e = st.selectbox("اختر خدمة للتعديل", df_svc_items["id"].tolist(), format_func=lambda i: df_svc_items.loc[df_svc_items["id"] == i, "name"].iloc[0], key="svc_edit_sel")
+                srow = df_svc_items[df_svc_items["id"] == sid_e].iloc[0]
+                with st.form("svc_edit_f"):
+                    e1, e2, e3 = st.columns(3)
+                    ename = e1.text_input("اسم الخدمة", value=str(srow["name"]))
+                    ecat = e2.text_input("التصنيف", value=str(srow["category"]))
+                    eprice = e3.number_input("السعر الافتراضي", min_value=0.0, value=float(srow["default_price"]), step=50.0)
+                    if st.form_submit_button("تحديث الخدمة") and ename.strip():
+                        conn.execute("UPDATE service_items SET name=?, category=?, default_price=? WHERE id=?", (ename.strip(), ecat.strip(), float(eprice), int(sid_e)))
+                        conn.commit()
+                        st.rerun()
+        with st_del:
+            if not df_svc_items.empty:
+                sid_d = st.selectbox("اختر خدمة للحذف", df_svc_items["id"].tolist(), format_func=lambda i: df_svc_items.loc[df_svc_items["id"] == i, "name"].iloc[0], key="svc_del_sel")
+                if st.button("حذف الخدمة", type="primary", key="svc_del_btn"):
+                    conn.execute("DELETE FROM service_items WHERE id=?", (int(sid_d),))
+                    conn.commit()
+                    st.rerun()
+        render_print_toolbar("قائمة خدمات المكتب", org, df_to_html_table(df_svc_items[["id", "name", "category", "default_price"]]), "خدمات_المكتب")
+
     with st.form("sales_inv_form", clear_on_submit=True):
         c1, c2, c3, c4 = st.columns(4)
         next_no = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM sales_invoices").fetchone()[0]
         inv_no = c1.text_input("رقم الفاتورة", value=f"INV-{next_no:04d}")
         inv_date = c2.date_input("التاريخ", value=date.today())
         customer_name = c3.text_input("اسم العميل")
-        pay_type = c4.selectbox("نوع الدفع", ["cash", "credit", "pos"], format_func=lambda k: PAYMENT_TYPE_AR[k])
+        pay_type = c4.selectbox("نوع الدفع", ["cash", "transfer", "pos", "credit"], format_func=lambda k: PAYMENT_TYPE_AR[k])
 
         c5, c6, c7 = st.columns(3)
-        service_name = c5.text_input("اسم الخدمة")
+        service_name = c5.text_input("اسم الخدمة", value=st.session_state.selected_svc_name)
         agent_name = c6.text_input("اسم المعقب")
         agent_phone = c7.text_input("جوال المعقب")
 
         c8, c9 = st.columns(2)
-        gross_amt = c8.number_input("إجمالي قيمة الخدمة", min_value=0.0, value=0.0, step=100.0)
+        gross_amt = c8.number_input("إجمالي قيمة الخدمة", min_value=0.0, value=float(st.session_state.selected_svc_price), step=50.0)
         ded_amt = c9.number_input("خصم مبلغ التعقيب (اختياري)", min_value=0.0, value=0.0, step=50.0)
         notes = st.text_input("ملاحظات")
 
@@ -1098,9 +921,7 @@ elif nav == "invoices" and not has_partners:
                 net_amt = round(float(gross_amt) - float(ded_amt), 2)
                 try:
                     cur = conn.execute(
-                        """INSERT INTO sales_invoices
-                           (invoice_no, inv_date, customer_name, service_name, agent_name, agent_phone, payment_type, gross_amount, follow_up_deduction, net_amount, notes, status, created_by)
-                           VALUES (?,?,?,?,?,?,?,?,?,?,?,'Posted',?)""",
+                        "INSERT INTO sales_invoices (invoice_no, inv_date, customer_name, service_name, agent_name, agent_phone, payment_type, gross_amount, follow_up_deduction, net_amount, notes, status, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,'Posted',?)",
                         (inv_no.strip(), inv_date.isoformat(), customer_name.strip(), service_name.strip(), agent_name.strip(), agent_phone.strip(), pay_type, float(gross_amt), float(ded_amt), net_amt, notes.strip(), user["username"]),
                     )
                     sync_invoice_journal(conn, int(cur.lastrowid), user["username"])
@@ -1115,14 +936,32 @@ elif nav == "invoices" and not has_partners:
     if not df_inv.empty:
         df_inv_view = df_inv.copy()
         df_inv_view["payment_type"] = df_inv_view["payment_type"].map(lambda k: PAYMENT_TYPE_AR.get(k, k))
-        df_inv_view = df_inv_view.rename(columns={
-            "id": "م", "invoice_no": "رقم الفاتورة", "inv_date": "التاريخ", "customer_name": "العميل",
-            "service_name": "اسم الخدمة", "agent_name": "اسم المعقب", "agent_phone": "جوال المعقب",
-            "payment_type": "الدفع", "gross_amount": "الإجمالي", "follow_up_deduction": "خصم التعقيب",
-            "net_amount": "الصافي", "status": "الحالة",
-        })[["م", "رقم الفاتورة", "التاريخ", "العميل", "اسم الخدمة", "اسم المعقب", "جوال المعقب", "الدفع", "الإجمالي", "خصم التعقيب", "الصافي", "الحالة"]]
+        df_inv_view = df_inv_view.rename(columns={"id": "م", "invoice_no": "رقم الفاتورة", "inv_date": "التاريخ", "customer_name": "العميل", "service_name": "اسم الخدمة", "agent_name": "اسم المعقب", "agent_phone": "جوال المعقب", "payment_type": "الدفع", "gross_amount": "الإجمالي", "follow_up_deduction": "خصم التعقيب", "net_amount": "الصافي", "status": "الحالة"})[["م", "رقم الفاتورة", "التاريخ", "العميل", "اسم الخدمة", "اسم المعقب", "جوال المعقب", "الدفع", "الإجمالي", "خصم التعقيب", "الصافي", "الحالة"]]
         render_classic_report_table(df_inv_view, "لا توجد فواتير", show_total_nums=True)
         render_print_toolbar("فواتير المبيعات", org, df_to_html_table(df_inv_view), "فواتير_المبيعات")
+        inv_id_act = st.selectbox("اختر فاتورة لتعديلها أو حذفها", df_inv["id"].tolist(), format_func=lambda i: f"{df_inv.loc[df_inv['id']==i,'invoice_no'].iloc[0]} — {df_inv.loc[df_inv['id']==i,'customer_name'].iloc[0]}", key="inv_act_sel")
+        inv_row = df_inv[df_inv["id"] == inv_id_act].iloc[0]
+        with st.form("inv_edit_f"):
+            e1, e2, e3, e4 = st.columns(4)
+            ecust = e1.text_input("العميل", value=str(inv_row["customer_name"]))
+            esvc = e2.text_input("الخدمة", value=str(inv_row["service_name"]))
+            eag = e3.text_input("المعقب", value=str(inv_row["agent_name"] or ""))
+            epay_keys = ["cash", "transfer", "pos", "credit"]
+            epay = e4.selectbox("الدفع", epay_keys, index=epay_keys.index(str(inv_row["payment_type"])) if str(inv_row["payment_type"]) in epay_keys else 0, format_func=lambda k: PAYMENT_TYPE_AR[k])
+            e5, e6 = st.columns(2)
+            egross = e5.number_input("الإجمالي", min_value=0.0, value=float(inv_row["gross_amount"]), step=50.0)
+            eded = e6.number_input("خصم التعقيب", min_value=0.0, value=float(inv_row["follow_up_deduction"]), step=50.0)
+            if st.form_submit_button("تحديث الفاتورة وإعادة ترحيل اليومية"):
+                enet = round(max(0.0, float(egross) - float(eded)), 2)
+                conn.execute("UPDATE sales_invoices SET customer_name=?, service_name=?, agent_name=?, payment_type=?, gross_amount=?, follow_up_deduction=?, net_amount=? WHERE id=?", (ecust.strip(), esvc.strip(), eag.strip(), epay, float(egross), float(eded), enet, int(inv_id_act)))
+                sync_invoice_journal(conn, int(inv_id_act), user["username"])
+                conn.commit()
+                st.rerun()
+        if st.button("حذف الفاتورة وقيودها", type="primary", key="inv_del_btn"):
+            conn.execute("DELETE FROM journal_entries WHERE source_invoice_id=?", (int(inv_id_act),))
+            conn.execute("DELETE FROM sales_invoices WHERE id=?", (int(inv_id_act),))
+            conn.commit()
+            st.rerun()
 
 elif nav == "customers":
     df_c = pd.read_sql_query("SELECT code AS 'الرمز', name AS 'الاسم', phone AS 'الجوال', sector AS 'القطاع', total_debt AS 'الدين', paid_amount AS 'المدفوع' FROM customers ORDER BY id DESC", conn)
@@ -1187,15 +1026,11 @@ elif nav == "vouchers":
 elif nav == "treasury":
     for code, lbl in [("1101", "الصندوق الرئيسي"), ("1102", "البنك الرئيسي"), ("1103", "الشبكة / نقاط البيع")]:
         st.metric(f"{lbl} ({code})", f"{bals.get(code, 0):,.2f} {CURRENCY}")
-        df_t = build_ledger(conn, code, "مدين", 0.0)
-        render_classic_report_table(df_t, "لا توجد حركات", show_total_nums=True)
+        render_classic_report_table(build_ledger(conn, code, "مدين", 0.0), "لا توجد حركات", show_total_nums=True)
 
 elif nav == "journals":
     df_j = pd.read_sql_query(
-        """SELECT jv_no AS 'رقم القيد', j_date AS 'التاريخ', debit_code AS 'مدين', credit_code AS 'دائن',
-                  amount AS 'المبلغ', service_name AS 'الخدمة', agent_name AS 'المعقب', agent_phone AS 'جوال المعقب',
-                  description AS 'البيان'
-           FROM journal_entries WHERE status='Posted' ORDER BY id DESC""",
+        "SELECT jv_no AS 'رقم القيد', j_date AS 'التاريخ', debit_code AS 'مدين', credit_code AS 'دائن', amount AS 'المبلغ', service_name AS 'الخدمة', agent_name AS 'المعقب', agent_phone AS 'جوال المعقب', description AS 'البيان' FROM journal_entries WHERE status='Posted' ORDER BY id DESC",
         conn,
     )
     render_classic_report_table(df_j, "لا توجد قيود", show_total_nums=True)
@@ -1211,7 +1046,6 @@ elif nav == "reports":
     st.subheader("ميزان المراجعة")
     render_classic_report_table(df_tb, "لا توجد حسابات", show_total_nums=True)
     render_print_toolbar("ميزان المراجعة", org, df_to_html_table(df_tb), "ميزان_المراجعة")
-
     if not has_partners:
         st.subheader("تقرير الخدمات / الأصناف والمعقبين")
         df_svc = build_services_report(conn)
