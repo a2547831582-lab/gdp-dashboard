@@ -344,8 +344,6 @@ def ensure_default_providers(conn: sqlite3.Connection) -> None:
             )
         return
 
-    # ضمان وجود شركة جيبي للتمويل في قواعد البيانات القائمة
-    jeby_name = "جيبي للتمويل (Jeby)"
     exists_jeby = cur.execute(
         "SELECT id FROM providers WHERE name LIKE '%جيبي%' OR name LIKE '%Jeby%' LIMIT 1"
     ).fetchone()
@@ -1305,6 +1303,7 @@ def render_printable_sheet(
         f'style="max-height:58px;max-width:115px;object-fit:contain;margin-left:12px;" />'
         if logo_uri else ""
     )
+    printed_at = datetime.now().strftime("%Y-%m-%d %H:%M")
     header_html = f"""
         <div class="top">
             <div class="brand">
@@ -1314,7 +1313,8 @@ def render_printable_sheet(
                     <div style="font-size:11.5px;color:#334155;font-weight:800;">
                         سجل تجاري: {html.escape(org_row['cr_number'])} |
                         هاتف: {html.escape(org_row['phone'])} |
-                        {html.escape(org_row['address'])}
+                        {html.escape(org_row['address'])} |
+                        تاريخ الطباعة: {html.escape(printed_at)}
                     </div>
                 </div>
             </div>
@@ -1325,7 +1325,6 @@ def render_printable_sheet(
         <div class="sigs">
             <div class="sig-box">توقيع المحاسب<br/><br/>_________________</div>
             <div class="sig-box">توقيع المدير<br/><br/>_________________</div>
-            <div class="sig-box">اعتماد الشركاء<br/><br/>_________________</div>
         </div>
     """
     if page2_html.strip():
@@ -1406,8 +1405,8 @@ def render_printable_sheet(
             .sigs {{
                 display: flex;
                 justify-content: space-between;
-                gap: 16px;
-                margin-top: 22px;
+                gap: 32px;
+                margin-top: 24px;
                 text-align: center;
                 break-inside: avoid;
                 page-break-inside: avoid;
@@ -1415,8 +1414,8 @@ def render_printable_sheet(
             .sig-box {{
                 flex: 1;
                 border-top: 1.5px dashed #475569;
-                padding-top: 6px;
-                font-size: 12.5px;
+                padding-top: 8px;
+                font-size: 13px;
                 font-weight: 900;
             }}
             .pbtn {{
@@ -1464,6 +1463,47 @@ def render_printable_sheet(
     """
 
 
+def render_print_toolbar(
+    title: str,
+    org_row: sqlite3.Row,
+    body_html: str,
+    filename_prefix: str,
+    page2_html: str = "",
+    height: int = 380,
+    show_preview: bool = True,
+) -> None:
+    sheet_html = render_printable_sheet(title, org_row, body_html, page2_html=page2_html)
+    b64_html = base64.b64encode(sheet_html.encode("utf-8")).decode("ascii")
+    safe_key = re.sub(r"[^A-Za-z0-9_]+", "_", filename_prefix)
+
+    col_btn, col_dl = st.columns([1.4, 1.4])
+    with col_btn:
+        components.html(
+            f"""
+            <div dir="rtl" style="font-family:'Cairo',sans-serif;">
+                <button
+                    onclick="var w=window.open('','_blank');if(w){{w.document.open();w.document.write(decodeURIComponent(escape(atob('{b64_html}'))));w.document.close();w.focus();setTimeout(function(){{w.print();}},350);}}"
+                    style="width:100%;background:#0F2942;color:#FFFFFF;border:none;border-radius:8px;padding:9px 14px;font-weight:900;font-size:14px;cursor:pointer;font-family:inherit;">
+                    🖨️ طباعة الشاشة / التقرير (توقيع المحاسب والمدير)
+                </button>
+            </div>
+            """,
+            height=48,
+        )
+    with col_dl:
+        st.download_button(
+            "⬇️ تحميل للطباعة (HTML)",
+            sheet_html.encode("utf-8"),
+            f"{safe_key}.html",
+            "text/html",
+            use_container_width=True,
+            key=f"dl_print_{safe_key}",
+        )
+    if show_preview:
+        with st.expander("معاينة ورقة الطباعة والتواقيع", expanded=False):
+            components.html(sheet_html, height=height, scrolling=True)
+
+
 def df_to_html_table(df: pd.DataFrame) -> str:
     if df.empty:
         return "<p style='text-align:center;color:#64748B;'>لا توجد بيانات</p>"
@@ -1508,7 +1548,9 @@ if qp_token and hmac.compare_digest(str(qp_token), org["mgmt_report_token"]):
     c1.metric("الصندوق (1101)", f"{bals.get('1101', 0):,.2f} {CURRENCY}")
     c2.metric("البنك (1102)", f"{bals.get('1102', 0):,.2f} {CURRENCY}")
     c3.metric("الشبكة / نقاط البيع (1103)", f"{bals.get('1103', 0):,.2f} {CURRENCY}")
-    render_classic_report_table(build_trial_balance(conn, bals), "لا توجد حسابات", show_total_nums=True)
+    df_tb_q = build_trial_balance(conn, bals)
+    render_classic_report_table(df_tb_q, "لا توجد حسابات", show_total_nums=True)
+    render_print_toolbar("تقارير الإدارة — ميزان المراجعة", org, df_to_html_table(df_tb_q), "تقرير_الإدارة", height=360)
     st.stop()
 
 st.session_state.setdefault("user", None)
@@ -1733,7 +1775,7 @@ if nav == "dashboard":
             "<h4>ملخص وإجمالي مجموع حصص كل شريك</h4>" + df_to_html_table(df_pt_sum_d)
         )
         dash_p2 = "<h4>الربح من المدفوع لكل عميل (مع تواريخ العمليات)</h4>" + df_to_html_table(df_cust_d)
-        components.html(render_printable_sheet("تقرير الربح من المدفوع موزع على الشركاء", org, dash_p1, page2_html=dash_p2), height=440, scrolling=True)
+        render_print_toolbar("تقرير الربح من المدفوع موزع على الشركاء", org, dash_p1, "تقرير_لوحة_التحكم", page2_html=dash_p2)
 
     st.divider()
     st.subheader("آخر كشوف الأهلية")
@@ -1746,6 +1788,7 @@ if nav == "dashboard":
         conn,
     )
     render_classic_report_table(df_a, "لا توجد كشوف أهلية مسجلة")
+    render_print_toolbar("لوحة التحكم — ملخص الأرصدة وكشوف الأهلية", org, df_to_html_table(df_a), "لوحة_التحكم_ملخص", show_preview=False)
 
 elif nav == "customers":
     df_c = pd.read_sql_query("SELECT * FROM customers ORDER BY id DESC", conn)
@@ -1772,6 +1815,7 @@ elif nav == "customers":
                 | df_c_view["القطاع"].astype(str).str.contains(q, case=False, na=False)
             ]
         render_table_ar(df_c_f, "لا يوجد عملاء مسجلون")
+        render_print_toolbar("قائمة العملاء", org, df_to_html_table(df_c_f), "قائمة_العملاء", show_preview=False)
 
     with t1:
         with st.form("c_add", clear_on_submit=True):
@@ -1936,9 +1980,7 @@ elif nav == "customers":
             "<h4>ملخص وإجمالي مجموع حصص كل شريك</h4>" + df_to_html_table(df_pt_sum)
         )
         page2_body = "<h4>الربح من المدفوع لكل عميل وحصص الشركاء</h4>" + df_to_html_table(df_cust_profit)
-        cust_profit_html = render_printable_sheet("تقرير الربح من المدفوع موزع على الشركاء", org, page1_body, page2_html=page2_body)
-        st.download_button("تحميل التقرير للطباعة (HTML)", cust_profit_html.encode("utf-8"), "تقرير_الربح_من_المدفوع_للشركاء.html", "text/html")
-        components.html(cust_profit_html, height=460, scrolling=True)
+        render_print_toolbar("تقرير الربح من المدفوع موزع على الشركاء", org, page1_body, "تقرير_الربح_من_المدفوع_للشركاء", page2_html=page2_body, height=460)
 
 elif nav == "eligibility":
     banks = conn.execute("SELECT * FROM providers WHERE kind='bank' AND active=1 ORDER BY name").fetchall()
@@ -2001,8 +2043,7 @@ elif nav == "eligibility":
         badge = "مؤهل" if r["eligible"] else "غير مؤهل"
         office_pct = st.number_input("نسبة ربح/أتعاب المكتب من المبلغ التقديري (%)", min_value=0.0, max_value=100.0, value=10.0, step=0.5, key=f"office_pct_{idx}")
         office_profit = round(float(r["estimated_amount"]) * (office_pct / 100.0), 2)
-        st.markdown(
-            f"""<div class="box">
+        box_html = f"""<div class="box">
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
                 <h4 style="margin:0;">{html.escape(r['provider_kind'])}: {html.escape(r['provider_name'])} — {html.escape(r['product'])}</h4>
                 <strong>{badge} | معدل {r['apr']}% | {r['months']} شهر</strong>
@@ -2019,9 +2060,9 @@ elif nav == "eligibility":
             <p>المطلوب: <strong>{r['requested_amount']:,.2f}</strong> | الحد الأقصى حسب القدرة: <strong>{r['max_eligible_amount']:,.2f} {CURRENCY}</strong> | إجمالي السداد: <strong>{r['total_repayment']:,.2f} {CURRENCY}</strong> | الرسوم: <strong>{r['admin_fee']:,.2f} {CURRENCY}</strong></p>
             <p>أتعاب/ربح المكتب التقديري ({office_pct}%): <strong>{office_profit:,.2f} {CURRENCY}</strong></p>
             <p>النتيجة: {html.escape(r['reason'])}</p>
-            </div>""",
-            unsafe_allow_html=True,
-        )
+            </div>"""
+        st.markdown(box_html, unsafe_allow_html=True)
+        render_print_toolbar(f"كشف أهلية التمويل — {r['customer_name']}", org, box_html, f"كشف_أهلية_{idx}", show_preview=False)
         if r["eligible"] and r["estimated_amount"] > 0:
             if st.button(f"ترحيل ربح المكتب ({office_profit:,.2f} {CURRENCY}) إلى تقرير الشركاء", key=f"push_profit_{idx}"):
                 conn.execute(
@@ -2041,6 +2082,7 @@ elif nav == "eligibility":
         conn,
     )
     render_classic_report_table(df_elig_hist, "لا توجد كشوف أهلية مسجلة")
+    render_print_toolbar("سجل كشوف الأهلية", org, df_to_html_table(df_elig_hist), "سجل_كشوف_الأهلية", show_preview=False)
 
 elif nav == "providers":
     df_p = pd.read_sql_query(
@@ -2057,6 +2099,7 @@ elif nav == "providers":
         "fee_cap": "سقف الرسوم", "max_amount": "أقصى مبلغ", "active": "الحالة",
     })
     render_table_ar(df_p_view, "لا توجد جهات تمويلية مسجلة")
+    render_print_toolbar("البنوك وشركات التمويل", org, df_to_html_table(df_p_view), "البنوك_وشركات_التمويل", show_preview=False)
     p_add, p_edit, p_del = st.tabs(["إضافة جهة", "تعديل جهة", "حذف جهة"])
     with p_add:
         with st.form("p_add_form", clear_on_submit=True):
@@ -2223,6 +2266,7 @@ elif nav == "vouchers":
 
     with t_rev:
         render_classic_report_table(df_v_view, "لا توجد سندات مسجلة")
+        render_print_toolbar("قائمة السندات", org, df_to_html_table(df_v_view), "قائمة_السندات", show_preview=False)
         if not df_v.empty:
             vid_p = st.selectbox("اختر سنداً للمراجعة أو الطباعة", df_v["id"].tolist(), format_func=lambda i: f"{df_v.loc[df_v['id']==i,'voucher_no'].iloc[0]} — {df_v.loc[df_v['id']==i,'party'].iloc[0]}", key="v_rev_sel")
             c1, c2, c3 = st.columns(3)
@@ -2259,6 +2303,7 @@ elif nav == "treasury":
                 params=(code, code),
             )
             render_classic_report_table(df_t, "لا توجد حركات مسجلة لهذا الحساب", show_total_nums=True)
+            render_print_toolbar(f"كشف حركة {title}", org, df_to_html_table(df_t), f"حركة_{code}", show_preview=False)
 
 elif nav == "journals":
     df_j = pd.read_sql_query(
@@ -2272,6 +2317,7 @@ elif nav == "journals":
         src_map = {"voucher": "سند", "partner_capital": "رأس مال شريك", "partner_draw": "مسحوبات شريك", "manual": "يدوي"}
         df_j["المصدر"] = df_j["المصدر"].map(lambda s: src_map.get(s, s))
     render_classic_report_table(df_j, "لا توجد قيود يومية مسجلة", show_total_nums=True)
+    render_print_toolbar("القيود اليومية", org, df_to_html_table(df_j), "القيود_اليومية", show_preview=False)
     accs = conn.execute("SELECT code, name FROM accounts ORDER BY code").fetchall()
     acc_opts = {f"{a['code']} - {a['name']}": a["code"] for a in accs}
     with st.form("j_add", clear_on_submit=True):
@@ -2312,6 +2358,7 @@ elif nav == "accounts":
         df_a_filtered = df_a_view[mask]
     render_classic_report_table(df_a_filtered, "لا توجد حسابات مسجلة")
     st.download_button("تصدير شجرة الحسابات (CSV)", df_a_view.to_csv(index=False).encode("utf-8-sig"), "شجرة_الحسابات.csv", "text/csv")
+    render_print_toolbar("شجرة الحسابات", org, df_to_html_table(df_a_filtered), "شجرة_الحسابات", show_preview=False)
 
     acc_types = ["أصول", "خصوم", "حقوق ملكية", "إيرادات", "مصروفات"]
     bal_types = ["مدين", "دائن"]
@@ -2405,7 +2452,7 @@ elif nav == "reports":
         c3.metric("الفرق", f"{tot_dr - tot_cr:,.2f} {CURRENCY}")
         render_classic_report_table(df_tb, "لا توجد حسابات", show_total_nums=True)
         st.download_button("تصدير ميزان المراجعة", df_tb.to_csv(index=False).encode("utf-8-sig"), "ميزان_المراجعة.csv", "text/csv")
-        components.html(render_printable_sheet("ميزان المراجعة", org, df_to_html_table(df_tb)), height=420, scrolling=True)
+        render_print_toolbar("ميزان المراجعة", org, df_to_html_table(df_tb), "ميزان_المراجعة", height=420)
     elif picked_rep == "led":
         accs = conn.execute("SELECT code, name, bal_type, opening_bal FROM accounts ORDER BY code").fetchall()
         acc_map = {f"{a['code']} - {a['name']}": a for a in accs}
@@ -2414,7 +2461,7 @@ elif nav == "reports":
         df_led = build_ledger(conn, ar["code"], ar["bal_type"], float(ar["opening_bal"]))
         render_classic_report_table(df_led, "لا توجد حركات", show_total_nums=True)
         st.download_button("تصدير دفتر الأستاذ", df_led.to_csv(index=False).encode("utf-8-sig"), f"دفتر_أستاذ_{ar['code']}.csv", "text/csv")
-        components.html(render_printable_sheet(f"دفتر الأستاذ — {pick}", org, df_to_html_table(df_led)), height=400, scrolling=True)
+        render_print_toolbar(f"دفتر الأستاذ — {pick}", org, df_to_html_table(df_led), f"دفتر_أستاذ_{ar['code']}", height=400)
     elif picked_rep == "inc":
         accs = conn.execute("SELECT code, name, acc_type FROM accounts ORDER BY code").fetchall()
         rev_rows = [{"الحساب": f"{a['code']} - {a['name']}", "المبلغ": round(bals.get(a["code"], 0.0), 2)} for a in accs if a["acc_type"] == "إيرادات"]
@@ -2435,7 +2482,7 @@ elif nav == "reports":
             + "<h4>المصروفات</h4>" + df_to_html_table(pd.DataFrame(exp_rows))
             + f"<p><strong>صافي الربح / الخسارة: {net_inc:,.2f} {CURRENCY}</strong></p>"
         )
-        components.html(render_printable_sheet("قائمة الدخل (الأرباح والخسائر)", org, inc_html), height=420, scrolling=True)
+        render_print_toolbar("قائمة الدخل (الأرباح والخسائر)", org, inc_html, "قائمة_الدخل", height=420)
     else:
         accs = conn.execute("SELECT code, name, acc_type FROM accounts ORDER BY code").fetchall()
         rev_tot = sum(bals.get(a["code"], 0.0) for a in accs if a["acc_type"] == "إيرادات")
@@ -2463,7 +2510,7 @@ elif nav == "reports":
             + "<h4>الخصوم وحقوق الملكية</h4>" + df_to_html_table(pd.DataFrame(liab + eq))
             + f"<p><strong>إجمالي الأصول: {tot_assets:,.2f} {CURRENCY} | إجمالي الخصوم وحقوق الملكية: {tot_liab_eq:,.2f} {CURRENCY}</strong></p>"
         )
-        components.html(render_printable_sheet("قائمة المركز المالي", org, bs_html), height=440, scrolling=True)
+        render_print_toolbar("قائمة المركز المالي", org, bs_html, "المركز_المالي", height=440)
 
 elif nav == "partners":
     df_pt = pd.read_sql_query("SELECT * FROM partners ORDER BY id", conn)
@@ -2592,6 +2639,11 @@ elif nav == "partners":
     df_cust_pt, df_pt_sum, df_dist = build_customer_profit_reports(conn, fallback_profit_pct=float(fb_pct_pt))
     render_classic_report_table(df_pt_sum, "لا يوجد شركاء مسجلون", show_total_nums=True)
     render_classic_report_table(df_dist, "لا توجد أرباح موزعة", show_total_nums=True)
+    pt_body = (
+        "<h4>ملخص أرباح ومستحقات الشركاء</h4>" + df_to_html_table(df_pt_sum)
+        + "<h4>توزيع الأرباح حسب العميل والشريك</h4>" + df_to_html_table(df_dist)
+    )
+    render_print_toolbar("تقرير الشركاء والأرباح والمستحقات", org, pt_body, "تقرير_الشركاء_والأرباح", height=440)
     if not df_pt.empty:
         st.subheader("إرسال رابط تقرير الإدارة عبر واتساب")
         base_url = st.text_input("رابط التطبيق الأساسي", value="http://localhost:8501")
@@ -2620,6 +2672,12 @@ elif nav == "settings":
             conn.commit()
             st.success("تم حفظ الإعدادات.")
             st.rerun()
+
+    org_info_html = (
+        f"<table><tr><th>اسم المنشأة</th><td>{html.escape(org['name'])}</td><th>السجل التجاري</th><td>{html.escape(org['cr_number'])}</td></tr>"
+        f"<tr><th>الهاتف</th><td>{html.escape(org['phone'])}</td><th>العنوان</th><td>{html.escape(org['address'])}</td></tr></table>"
+    )
+    render_print_toolbar("بيانات المنشأة الرسمية", org, org_info_html, "بيانات_المنشأة", show_preview=False)
 
     st.subheader("رابط تقارير الإدارة (قراءة فقط)")
     st.code(f"?report_token={org['mgmt_report_token']}")
