@@ -86,44 +86,45 @@ CLASSIC_ICONS: dict[str, str] = {
     "settings": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
 }
 
-KINGDOM_TOWER_BG_SVG = """<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 650' preserveAspectRatio='xMidYMax slice'>
+# تصميم معماري احترافي لبرج المملكة (بدون أي نصوص)
+KINGDOM_TOWER_BANNER_SVG = """<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1400 220' preserveAspectRatio='xMidYMax slice'>
   <defs>
-    <linearGradient id='skyG' x1='0' y1='0' x2='0' y2='1'>
-      <stop offset='0%' stop-color='#F5F3FF' stop-opacity='0.96'/>
-      <stop offset='60%' stop-color='#EDE9FE' stop-opacity='0.90'/>
-      <stop offset='100%' stop-color='#DDD6FE' stop-opacity='0.82'/>
+    <linearGradient id='bgSky' x1='0' y1='0' x2='1' y2='0'>
+      <stop offset='0%' stop-color='#2E1065'/>
+      <stop offset='50%' stop-color='#4C1D95'/>
+      <stop offset='100%' stop-color='#6D28D9'/>
     </linearGradient>
-    <linearGradient id='towerG' x1='0' y1='0' x2='1' y2='0'>
-      <stop offset='0%' stop-color='#4C1D95' stop-opacity='0.44'/>
-      <stop offset='50%' stop-color='#6D28D9' stop-opacity='0.34'/>
-      <stop offset='100%' stop-color='#3B0764' stop-opacity='0.46'/>
+    <linearGradient id='towerFill' x1='0' y1='0' x2='0' y2='1'>
+      <stop offset='0%' stop-color='#F5F3FF' stop-opacity='0.95'/>
+      <stop offset='55%' stop-color='#DDD6FE' stop-opacity='0.82'/>
+      <stop offset='100%' stop-color='#A78BFA' stop-opacity='0.55'/>
+    </linearGradient>
+    <linearGradient id='goldRim' x1='0' y1='0' x2='1' y2='0'>
+      <stop offset='0%' stop-color='#EAB308' stop-opacity='0.15'/>
+      <stop offset='50%' stop-color='#FDE047' stop-opacity='0.95'/>
+      <stop offset='100%' stop-color='#EAB308' stop-opacity='0.15'/>
     </linearGradient>
   </defs>
-  <rect width='1200' height='650' fill='url(#skyG)'/>
-  <g stroke='#6D28D9' stroke-opacity='0.16' fill='none'>
-    <line x1='0' y1='130' x2='1200' y2='130'/>
-    <line x1='0' y1='260' x2='1200' y2='260'/>
-    <line x1='0' y1='390' x2='1200' y2='390'/>
-    <line x1='0' y1='520' x2='1200' y2='520'/>
+  <rect width='1400' height='220' fill='url(#bgSky)'/>
+  <circle cx='700' cy='115' r='165' fill='#A78BFA' fill-opacity='0.16'/>
+  <g fill='#DDD6FE' fill-opacity='0.18'>
+    <rect x='110' y='138' width='56' height='82' rx='3'/>
+    <rect x='180' y='115' width='68' height='105' rx='3'/>
+    <rect x='262' y='152' width='54' height='68' rx='3'/>
+    <rect x='330' y='128' width='62' height='92' rx='3'/>
+    <rect x='1008' y='132' width='60' height='88' rx='3'/>
+    <rect x='1082' y='108' width='72' height='112' rx='3'/>
+    <rect x='1168' y='145' width='58' height='75' rx='3'/>
+    <rect x='1240' y='122' width='54' height='98' rx='3'/>
   </g>
-  <g fill='url(#towerG)' stroke='#4C1D95' stroke-opacity='0.48' stroke-width='2'>
-    <path d='M515 650 L540 465 L565 285 L586 135 L596 58 L600 28 L604 58 L614 135 L635 285 L660 465 L685 650 Z'/>
-    <path d='M555 298 Q600 222 645 298 Q600 264 555 298 Z' fill='#FAF5FF' fill-opacity='0.92'/>
-    <rect x='575' y='342' width='50' height='12' rx='3' fill='#EDE9FE' fill-opacity='0.75'/>
-    <rect x='564' y='418' width='72' height='14' rx='3' fill='#EDE9FE' fill-opacity='0.75'/>
-    <rect x='550' y='502' width='100' height='16' rx='3' fill='#EDE9FE' fill-opacity='0.75'/>
+  <g fill='url(#towerFill)' stroke='url(#goldRim)' stroke-width='2'>
+    <path d='M632 220 L656 155 L678 92 L693 34 L699 10 L700 4 L701 10 L707 34 L722 92 L744 155 L768 220 Z'/>
+    <path d='M668 106 Q700 48 732 106 Q700 76 668 106 Z' fill='#3B0764' fill-opacity='0.55'/>
   </g>
-  <g fill='#5B21B6' fill-opacity='0.18'>
-    <rect x='95' y='460' width='70' height='190' rx='4'/>
-    <rect x='180' y='405' width='86' height='245' rx='4'/>
-    <rect x='282' y='500' width='74' height='150' rx='4'/>
-    <rect x='844' y='480' width='78' height='170' rx='4'/>
-    <rect x='938' y='420' width='88' height='230' rx='4'/>
-    <rect x='1040' y='495' width='74' height='155' rx='4'/>
-  </g>
+  <line x1='0' y1='218' x2='1400' y2='218' stroke='url(#goldRim)' stroke-width='2.5'/>
 </svg>"""
-KINGDOM_TOWER_BG_URI = "data:image/svg+xml;base64," + base64.b64encode(
-    KINGDOM_TOWER_BG_SVG.encode("utf-8")
+KINGDOM_TOWER_BANNER_URI = "data:image/svg+xml;base64," + base64.b64encode(
+    KINGDOM_TOWER_BANNER_SVG.encode("utf-8")
 ).decode("ascii")
 
 
@@ -1058,49 +1059,22 @@ def apply_style() -> None:
                 background: linear-gradient(180deg, #F5F3FF 0%, #EDE9FE 55%, #E6E0FA 100%);
                 color: #0B1F33;
             }}
-            .stApp::before {{
-                content: "";
-                position: fixed;
-                inset: 0;
-                background:
-                    linear-gradient(180deg, rgba(245, 243, 255, 0.56) 0%, rgba(237, 233, 254, 0.64) 65%, rgba(221, 214, 254, 0.72) 100%),
-                    url("{KINGDOM_TOWER_BG_URI}") center bottom / cover no-repeat;
-                pointer-events: none;
-                z-index: -1;
-            }}
             .block-container {{
                 padding-top: 1.05rem !important;
                 padding-bottom: 2.0rem !important;
                 max-width: 1440px !important;
             }}
             .dash-drop {{
-                margin-top: 18px;
+                margin-top: 14px;
             }}
-            .kingdom-stage {{
-                position: relative;
-                background:
-                    linear-gradient(180deg, rgba(255, 255, 255, 0.42) 0%, rgba(237, 233, 254, 0.52) 100%),
-                    url("{KINGDOM_TOWER_BG_URI}") center bottom / cover no-repeat;
+            .kingdom-banner {{
+                width: 100%;
+                height: 128px;
+                border-radius: 14px;
                 border: 1.5px solid #A78BFA;
-                border-radius: 16px;
-                padding: 16px 16px 36px;
-                box-shadow: 0 10px 26px rgba(76, 29, 149, 0.12);
+                box-shadow: 0 8px 22px rgba(76, 29, 149, 0.16);
+                background: url("{KINGDOM_TOWER_BANNER_URI}") center bottom / cover no-repeat;
                 margin-bottom: 12px;
-                overflow: hidden;
-            }}
-            .kingdom-stage::after {{
-                content: "برج المملكة • نبض التجارة والتمويل";
-                position: absolute;
-                left: 16px;
-                bottom: 10px;
-                font-size: 11.5px;
-                font-weight: 900;
-                color: #3B0764;
-                background: rgba(255, 255, 255, 0.92);
-                border: 1px solid #C4B5FD;
-                padding: 3px 11px;
-                border-radius: 999px;
-                pointer-events: none;
             }}
             header[data-testid="stHeader"] {{
                 background: linear-gradient(90deg, #4C1D95 0%, #6D28D9 55%, #5B21B6 100%) !important;
@@ -1139,7 +1113,7 @@ def apply_style() -> None:
                 font-size: 14.5px;
             }}
             .hdr {{
-                background: linear-gradient(90deg, rgba(255,255,255,0.96) 0%, rgba(245,243,255,0.94) 100%);
+                background: linear-gradient(90deg, #FFFFFF 0%, #F5F3FF 100%);
                 color: #0B1F33;
                 padding: 13px 18px;
                 border-radius: 12px;
@@ -1185,12 +1159,12 @@ def apply_style() -> None:
             .kpi-val {{ font-size: 22px; font-weight: 900; margin-top: 3px; }}
             .kpi-ico {{ display: inline-flex; width: 32px; height: 32px; opacity: 0.95; }}
             .panel-card {{
-                background: rgba(255, 255, 255, 0.86);
-                border: 1px solid #C4B5FD;
+                background: #FFFFFF;
+                border: 1px solid #DDD6FE;
                 border-top: 3px solid #7C3AED;
                 border-radius: 12px;
                 padding: 14px 16px;
-                box-shadow: 0 4px 12px rgba(76, 29, 149, 0.08);
+                box-shadow: 0 4px 12px rgba(76, 29, 149, 0.06);
                 margin-bottom: 12px;
             }}
             .panel-title {{
@@ -1206,7 +1180,7 @@ def apply_style() -> None:
                 border-bottom: 1.5px solid #EDE9FE;
             }}
             .report-sheet {{
-                background: rgba(255, 255, 255, 0.94);
+                background: #FFFFFF;
                 border: 1px solid #DDD6FE;
                 border-radius: 12px;
                 padding: 18px 20px;
@@ -1280,7 +1254,7 @@ def apply_style() -> None:
                 font-weight: 800;
             }}
             [data-testid="stMetric"] {{
-                background: rgba(255, 255, 255, 0.92);
+                background: #FFFFFF;
                 border: 1px solid #DDD6FE;
                 border-top: 3px solid #6D28D9;
                 border-radius: 10px;
@@ -1292,7 +1266,7 @@ def apply_style() -> None:
                 color: #2E1065 !important;
             }}
             [data-testid="stForm"] {{
-                background: rgba(255, 255, 255, 0.94);
+                background: #FFFFFF;
                 border: 1px solid #DDD6FE;
                 border-radius: 12px;
                 padding: 16px 18px;
@@ -1324,7 +1298,7 @@ def apply_style() -> None:
                 .kpi-row, .kpi-grid {{ grid-template-columns: repeat(2, minmax(140px, 1fr)); }}
             }}
             @media print {{
-                [data-testid="stSidebar"], .stButton, .stDownloadButton, header, footer, .stApp::before {{ display: none !important; }}
+                [data-testid="stSidebar"], .stButton, .stDownloadButton, header, footer, .kingdom-banner {{ display: none !important; }}
                 .stApp {{ background: #FFFFFF !important; }}
             }}
         </style>
@@ -1712,7 +1686,7 @@ if nav == "dashboard":
     exp = sum(b for k, b in bals.items() if k.startswith("5"))
     assets_tot = sum(b for k, b in bals.items() if k.startswith("1"))
 
-    st.markdown('<div class="kingdom-stage">', unsafe_allow_html=True)
+    st.markdown('<div class="kingdom-banner"></div>', unsafe_allow_html=True)
 
     top_f1, top_f2, top_f3 = st.columns([3.2, 1.2, 1.2])
     dash_q = top_f1.text_input("بحث سريع في الحركات والعملاء", placeholder="البحث في الحسابات والعملاء والقيود...", key="dash_search")
@@ -1842,8 +1816,6 @@ if nav == "dashboard":
             st.session_state.nav_key = "partners"
             st.rerun()
         st.markdown("</div>", unsafe_allow_html=True)
-
-    st.markdown("</div>", unsafe_allow_html=True)
 
     st.divider()
     st.subheader("تقرير الربح من المدفوع موزع على الشركاء")
