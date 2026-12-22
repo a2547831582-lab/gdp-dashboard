@@ -24,7 +24,7 @@ OFFICES: dict[str, dict[str, str]] = {
     "debt": {
         "key": "debt",
         "label": "مكتب ضمان السداد لتحصيل الديون",
-        "short_switch": "مكتب الخدمات",
+        "short_switch": "مكتب الديون",
         "cr": "1010887766",
         "phone": "0500000000",
         "address": "الرياض",
@@ -35,7 +35,7 @@ OFFICES: dict[str, dict[str, str]] = {
     "services": {
         "key": "services",
         "label": "مكتب وسام نظم التميز للخدمات العامة",
-        "short_switch": "مكتب الديون",
+        "short_switch": "مكتب الخدمات",
         "cr": "1010998877",
         "phone": "0500000001",
         "address": "الرياض",
@@ -160,7 +160,7 @@ def build_whatsapp_url(phone: str, text: str) -> str:
 
 
 def resolve_office_db_path(office_key: str) -> str:
-    cfg = OFFICES.get(office_key, OFFICES["debt"])
+    cfg = OFFICES.get(office_key, OFFICES["services"])
     return os.environ.get(cfg["db_env"], cfg["default_db"])
 
 
@@ -183,7 +183,10 @@ def ensure_partner_accounts(conn: sqlite3.Connection, partner_id: int, partner_n
         if conn.execute("SELECT code FROM accounts WHERE code = ?", (code,)).fetchone():
             conn.execute("UPDATE accounts SET name=?, acc_type='حقوق ملكية', bal_type=? WHERE code=?", (name, bal, code))
         else:
-            conn.execute("INSERT INTO accounts (code, name, acc_type, bal_type, opening_bal) VALUES (?, ?, 'حقوق ملكية', ?, 0.0)", (code, name, bal))
+            conn.execute(
+                "INSERT INTO accounts (code, name, acc_type, bal_type, opening_bal) VALUES (?, ?, 'حقوق ملكية', ?, 0.0)",
+                (code, name, bal),
+            )
     conn.execute("UPDATE partners SET capital_acc_code=?, draw_acc_code=? WHERE id=?", (cap_code, draw_code, int(partner_id)))
     return cap_code, draw_code
 
@@ -196,10 +199,16 @@ def sync_partner_capital_journal(conn: sqlite3.Connection, partner_id: int, debi
     cap_acc, _ = ensure_partner_accounts(conn, int(partner_id), str(p["name"]))
     jv_no = f"قيد-شريك-{int(partner_id):03d}"
     desc = f"إثبات رأس مال الشريك: {p['name']}"
-    existing = conn.execute("SELECT id FROM journal_entries WHERE source_partner_id = ? AND source_type = 'partner_capital'", (int(partner_id),)).fetchone()
+    existing = conn.execute(
+        "SELECT id FROM journal_entries WHERE source_partner_id = ? AND source_type = 'partner_capital'",
+        (int(partner_id),),
+    ).fetchone()
     if cap > 0:
         if existing:
-            conn.execute("UPDATE journal_entries SET debit_code=?, credit_code=?, amount=?, description=?, status='Posted' WHERE id=?", (debit_acc_code, cap_acc, cap, desc, int(existing["id"])))
+            conn.execute(
+                "UPDATE journal_entries SET debit_code=?, credit_code=?, amount=?, description=?, status='Posted' WHERE id=?",
+                (debit_acc_code, cap_acc, cap, desc, int(existing["id"])),
+            )
         else:
             conn.execute(
                 "INSERT INTO journal_entries (jv_no, j_date, debit_code, credit_code, amount, description, source_type, source_partner_id, status, created_by) VALUES (?,?,?,?,?,'partner_capital',?,'Posted',?)",
@@ -208,7 +217,7 @@ def sync_partner_capital_journal(conn: sqlite3.Connection, partner_id: int, debi
 
 
 def init_db(conn: sqlite3.Connection, office_key: str) -> None:
-    cfg = OFFICES.get(office_key, OFFICES["debt"])
+    cfg = OFFICES.get(office_key, OFFICES["services"])
     has_partners = cfg["has_partners"] == "1"
     cur = conn.cursor()
     cur.executescript(
@@ -364,8 +373,22 @@ def apply_style() -> None:
             .stApp {{ background: linear-gradient(180deg, #F5F3FF 0%, #EDE9FE 55%, #E6E0FA 100%); color: #0B1F33; }}
             .kingdom-banner {{ width: 100%; height: 118px; border-radius: 14px; border: 1.5px solid #A78BFA; background: url("{KINGDOM_TOWER_BANNER_URI}") center bottom / cover no-repeat; margin-bottom: 12px; }}
             [data-testid="stSidebar"] {{ background: linear-gradient(180deg, #3B0764 0%, #4C1D95 52%, #5B21B6 100%); border-left: 2px solid #A78BFA; }}
-            [data-testid="stSidebar"] * {{ color: #F5F3FF !important; font-weight: 800 !important; }}
-            [data-testid="stSidebar"] .stButton > button {{ background: #FFFFFF !important; color: #2E1065 !important; border-radius: 8px !important; font-weight: 900 !important; white-space: nowrap; }}
+            [data-testid="stSidebar"] .stMarkdown, [data-testid="stSidebar"] label, [data-testid="stSidebar"] p {{ color: #F5F3FF !important; font-weight: 800 !important; }}
+            [data-testid="stSidebar"] .stButton > button {{
+                background: #FFFFFF !important;
+                color: #2E1065 !important;
+                border: 1.5px solid #DDD6FE !important;
+                border-radius: 8px !important;
+                font-weight: 900 !important;
+                white-space: nowrap;
+            }}
+            [data-testid="stSidebar"] .stButton > button *,
+            [data-testid="stSidebar"] .stButton > button p,
+            [data-testid="stSidebar"] .stButton > button span {{
+                color: #2E1065 !important;
+                opacity: 1 !important;
+                font-weight: 900 !important;
+            }}
             .hdr {{ background: #FFFFFF; color: #2E1065; padding: 12px 18px; border-radius: 12px; border: 1px solid #C4B5FD; border-right: 6px solid #6D28D9; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }}
             .kpi-row {{ display: grid; grid-template-columns: repeat(4, minmax(160px, 1fr)); gap: 12px; margin: 8px 0 14px; }}
             .kpi-card {{ border-radius: 12px; padding: 15px 18px; color: #FFFFFF; }}
@@ -429,14 +452,14 @@ def render_print_button(title: str, org_row: sqlite3.Row, df: pd.DataFrame, key_
 
 
 apply_style()
-st.session_state.setdefault("office_key", "debt")
+st.session_state.setdefault("office_key", "services")
 st.session_state.setdefault("user", None)
-st.session_state.setdefault("nav_key", "dashboard")
+st.session_state.setdefault("nav_key", "invoices")
 st.session_state.setdefault("selected_svc_name", "أُجور / أذر")
 st.session_state.setdefault("selected_svc_price", 350.0)
 
 office_key = st.session_state.office_key
-office_cfg = OFFICES.get(office_key, OFFICES["debt"])
+office_cfg = OFFICES.get(office_key, OFFICES["services"])
 has_partners = office_cfg["has_partners"] == "1"
 
 db_path = resolve_office_db_path(office_key)
@@ -492,7 +515,7 @@ NAV = (
     ]
 )
 
-target_office = "services" if office_key == "debt" else "debt"
+target_office = "debt" if office_key == "services" else "services"
 with st.sidebar:
     st.markdown(f"<div style='font-weight:900;padding-bottom:8px;border-bottom:1px solid #A78BFA;'>{html.escape(org['name'])}</div>", unsafe_allow_html=True)
     if st.button(f"⇄ {OFFICES[target_office]['short_switch']}", key="switch_office_sb", use_container_width=True):
