@@ -54,7 +54,8 @@ BANKS_SEED = [
 FINANCE_SEED = [
     ("إمكان (Emkan)", "التمويل الشخصي الفوري", 0.45, 0.3333, 4000.0, 7.90, 60, 1.0, 5000.0, 2500000.0),
     ("جيني (Jeeny)", "تمويل شخصي مرن", 0.45, 0.3333, 4000.0, 8.40, 48, 1.0, 5000.0, 1500000.0),
-    ("جيبي للتمويل (Jeby)", "تمويل شخصي رقمي", 0.45, 0.3333, 4000.0, 7.75, 60, 1.0, 5000.0, 1500000.0),
+    ("جيبي للتمويل (Jeby) - كاش", "تمويل كاش فوري", 0.45, 0.3333, 4000.0, 18.00, 36, 1.0, 500.0, 50000.0),
+    ("جيبي للتمويل (Jeby) - شخصي", "تمويل شخصي", 0.45, 0.3333, 4000.0, 14.20, 60, 1.0, 3000.0, 300000.0),
     ("تمويل الأولى", "التورق الشخصي", 0.45, 0.3333, 5000.0, 7.95, 48, 1.0, 5000.0, 3000000.0),
     ("سلفة للتمويل", "تمويل ميسر", 0.45, 0.3333, 4000.0, 8.90, 36, 1.0, 5000.0, 100000.0),
 ]
@@ -86,7 +87,6 @@ CLASSIC_ICONS: dict[str, str] = {
     "settings": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
 }
 
-# تصميم معماري احترافي لبرج المملكة (بدون أي نصوص)
 KINGDOM_TOWER_BANNER_SVG = """<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1400 220' preserveAspectRatio='xMidYMax slice'>
   <defs>
     <linearGradient id='bgSky' x1='0' y1='0' x2='1' y2='0'>
@@ -385,19 +385,22 @@ def ensure_default_providers(conn: sqlite3.Connection) -> None:
             )
         return
 
-    exists_jeby = cur.execute(
-        "SELECT id FROM providers WHERE name LIKE '%جيبي%' OR name LIKE '%Jeby%' LIMIT 1"
-    ).fetchone()
-    if not exists_jeby:
-        cur.execute(
-            "INSERT INTO providers (kind, name, product, gov_dbr, priv_dbr, min_salary, apr, max_months, fee_pct, fee_cap, max_amount, active) VALUES ('finance', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
-            ("جيبي للتمويل (Jeby)", "تمويل شخصي رقمي", 0.45, 0.3333, 4000.0, 7.75, 60, 1.0, 5000.0, 1500000.0),
-        )
-    else:
-        cur.execute(
-            "UPDATE providers SET kind='finance', active=1 WHERE id=?",
-            (int(exists_jeby["id"]),),
-        )
+    jeby_products = [
+        ("جيبي للتمويل (Jeby) - كاش", "تمويل كاش فوري", 0.45, 0.3333, 4000.0, 18.00, 36, 1.0, 500.0, 50000.0),
+        ("جيبي للتمويل (Jeby) - شخصي", "تمويل شخصي", 0.45, 0.3333, 4000.0, 14.20, 60, 1.0, 3000.0, 300000.0),
+    ]
+    for jp in jeby_products:
+        exists = cur.execute("SELECT id FROM providers WHERE name = ? LIMIT 1", (jp[0],)).fetchone()
+        if not exists:
+            cur.execute(
+                "INSERT INTO providers (kind, name, product, gov_dbr, priv_dbr, min_salary, apr, max_months, fee_pct, fee_cap, max_amount, active) VALUES ('finance', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+                jp,
+            )
+        else:
+            cur.execute(
+                "UPDATE providers SET kind='finance', active=1 WHERE id=?",
+                (int(exists["id"]),),
+            )
 
 
 def init_db(conn: sqlite3.Connection) -> None:
