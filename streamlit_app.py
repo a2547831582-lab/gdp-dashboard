@@ -71,6 +71,25 @@ COA_SEED = [
     ("5102", "مصروفات تشغيل وإيجار", "مصروفات", "مدين", 0.0),
 ]
 
+CLASSIC_ICONS: dict[str, str] = {
+    "dashboard": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="5" rx="1.5"/><rect x="13" y="10" width="8" height="11" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/></svg>',
+    "customers": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+    "eligibility": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="10" x2="16" y2="10"/><line x1="8" y1="14" x2="12" y2="14"/><line x1="8" y1="18" x2="12" y2="18"/></svg>',
+    "providers": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10h18"/><path d="M5 10v10"/><path d="M9 10v10"/><path d="M15 10v10"/><path d="M19 10v10"/><path d="M2 20h20"/><path d="M12 3 2 10h20L12 3z"/></svg>',
+    "vouchers": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>',
+    "treasury": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>',
+    "journals": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><line x1="8" y1="7" x2="16" y2="7"/></svg>',
+    "accounts": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M12 7.5V12l-6 3.5"/><path d="M12 12l6 3.5"/></svg>',
+    "reports": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>',
+    "partners": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 17l-2.5 2.5a2.12 2.12 0 0 1-3-3L9 13"/><path d="M13 7l2.5-2.5a2.12 2.12 0 0 1 3 3L15 11"/><path d="M8.5 12.5 15.5 5.5"/><path d="m14 14 5 5"/><path d="m5 5 4 4"/></svg>',
+    "settings": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+}
+
+
+def icon_svg(key: str, size: int = 17) -> str:
+    raw = CLASSIC_ICONS.get(key, CLASSIC_ICONS["reports"])
+    return f'<span class="c-ico" style="width:{size}px;height:{size}px;">{raw}</span>'
+
 
 def hash_pw(pw: str, salt: str | None = None) -> str:
     salt = salt or secrets.token_hex(8)
@@ -934,43 +953,83 @@ def apply_style() -> None:
                 font-weight: 900;
                 letter-spacing: -0.01em;
             }
-            p, span, label, div, li, td, th {
-                font-weight: 700;
+            .c-ico {
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                vertical-align: middle;
+                flex-shrink: 0;
+            }
+            .c-ico svg {
+                width: 100%;
+                height: 100%;
             }
             .stApp {
-                background: #E9EFF6;
+                background: #ECF2F8;
                 color: #0B1F33;
             }
             .block-container {
-                padding-top: 0.95rem !important;
+                padding-top: 0.9rem !important;
                 padding-bottom: 2.0rem !important;
                 max-width: 1440px !important;
             }
             header[data-testid="stHeader"] {
                 background: transparent !important;
-                height: 2.1rem !important;
+                height: 2.0rem !important;
             }
+            /* القائمة الجانبية: أزرق فاتح كلاسيكي */
             [data-testid="stSidebar"] {
-                background: linear-gradient(180deg, #0D263E 0%, #071626 100%);
-                border-left: 1px solid #1E3A5F;
+                background: linear-gradient(180deg, #E8F1FA 0%, #D9E8F7 100%);
+                border-left: 1px solid #B8CFE6;
             }
             [data-testid="stSidebar"] * {
-                color: #F1F5F9 !important;
+                color: #0F2942 !important;
                 font-weight: 800 !important;
             }
             [data-testid="stSidebar"] .stRadio > div > label {
-                background: rgba(255, 255, 255, 0.05);
-                border: 1px solid rgba(255, 255, 255, 0.09);
+                background: rgba(255, 255, 255, 0.72);
+                border: 1px solid #C2D7EC;
                 border-radius: 8px;
                 padding: 8px 12px;
-                margin-bottom: 4px;
-                font-size: 14px;
+                margin-bottom: 5px;
+                font-size: 13.5px;
                 font-weight: 800;
                 transition: all 0.14s ease;
             }
             [data-testid="stSidebar"] .stRadio > div > label:hover {
-                background: rgba(14, 165, 233, 0.22);
-                border-color: #38BDF8;
+                background: #FFFFFF;
+                border-color: #2563EB;
+            }
+            .sb-brand {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                padding: 6px 2px 10px;
+                border-bottom: 1.5px solid #B8CFE6;
+                margin-bottom: 10px;
+                color: #0F2942;
+                font-weight: 900;
+                font-size: 14.5px;
+            }
+            .sb-item {
+                display: flex;
+                align-items: center;
+                gap: 9px;
+                padding: 8px 11px;
+                margin-bottom: 5px;
+                border-radius: 8px;
+                background: rgba(255, 255, 255, 0.68);
+                border: 1px solid #C4D8EC;
+                color: #0F2942;
+                font-size: 13.5px;
+                font-weight: 800;
+            }
+            .sb-item.active {
+                background: #FFFFFF;
+                border-color: #1D4ED8;
+                border-right: 4px solid #1D4ED8;
+                color: #0B1F33;
+                box-shadow: 0 2px 6px rgba(29, 78, 216, 0.12);
             }
             .hdr {
                 background: #FFFFFF;
@@ -978,13 +1037,22 @@ def apply_style() -> None:
                 padding: 13px 18px;
                 border-radius: 10px;
                 border: 1px solid #CBD5E1;
-                border-right: 5px solid #0F2942;
+                border-right: 5px solid #1D4ED8;
                 box-shadow: 0 2px 6px rgba(15, 41, 66, 0.06);
                 margin-bottom: 12px;
                 display: flex;
                 justify-content: space-between;
                 align-items: center;
                 gap: 12px;
+            }
+            .hdr-title {
+                display: flex;
+                align-items: center;
+                gap: 10px;
+                margin: 0;
+                font-size: 21px;
+                font-weight: 900;
+                color: #0F2942;
             }
             .kpi-row {
                 display: grid;
@@ -1007,8 +1075,8 @@ def apply_style() -> None:
             .kpi-navy { background: linear-gradient(135deg, #1E3A8A 0%, #172554 100%); }
             .kpi-indigo { background: linear-gradient(135deg, #4F46E5 0%, #3730A3 100%); }
             .kpi-label { font-size: 13.5px; opacity: 0.98; font-weight: 800; }
-            .kpi-val { font-size: 22px; font-weight: 900; margin-top: 3px; -webkit-text-stroke: 0.3px rgba(255,255,255,0.28); }
-            .kpi-ico { font-size: 30px; opacity: 0.95; }
+            .kpi-val { font-size: 22px; font-weight: 900; margin-top: 3px; }
+            .kpi-ico { display: inline-flex; width: 32px; height: 32px; opacity: 0.95; }
             .panel-card {
                 background: #FFFFFF;
                 border: 1px solid #CBD5E1;
@@ -1018,6 +1086,9 @@ def apply_style() -> None:
                 margin-bottom: 12px;
             }
             .panel-title {
+                display: flex;
+                align-items: center;
+                gap: 8px;
                 font-family: 'Cairo', sans-serif;
                 font-size: 15.5px;
                 font-weight: 900;
@@ -1026,11 +1097,53 @@ def apply_style() -> None:
                 padding-bottom: 8px;
                 border-bottom: 1.5px solid #E2E8F0;
             }
+            /* تقارير كلاسيكية بدون خطوط إكسل */
+            .report-sheet {
+                background: #FFFFFF;
+                border: 1px solid #D5DEE8;
+                border-radius: 12px;
+                padding: 18px 20px;
+                margin: 10px 0 14px;
+                box-shadow: 0 2px 8px rgba(15, 41, 66, 0.05);
+            }
+            .report-table {
+                width: 100%;
+                border-collapse: collapse;
+                font-size: 13.5px;
+                direction: rtl;
+            }
+            .report-table thead th {
+                background: #F4F7FB;
+                color: #0F2942;
+                font-weight: 900;
+                padding: 11px 12px;
+                border-bottom: 2px solid #CBD5E1;
+                text-align: right;
+                white-space: nowrap;
+            }
+            .report-table tbody td {
+                padding: 10px 12px;
+                border-bottom: 1px solid #EDF2F7;
+                color: #1E293B;
+                font-weight: 700;
+                text-align: right;
+                vertical-align: middle;
+            }
+            .report-table tbody tr:hover {
+                background: #F8FAFC;
+            }
+            .report-table tbody tr.total-row td {
+                background: #F1F5F9;
+                color: #0F2942;
+                font-weight: 900;
+                border-top: 2px solid #94A3B8;
+                border-bottom: 2px solid #94A3B8;
+            }
             .box {
                 background: #FFFFFF;
                 color: #0B1F33;
                 border: 1px solid #CBD5E1;
-                border-top: 4px solid #0F2942;
+                border-top: 4px solid #1D4ED8;
                 border-radius: 10px;
                 padding: 16px 18px;
                 margin-top: 10px;
@@ -1077,13 +1190,6 @@ def apply_style() -> None:
                 padding: 16px 18px;
                 box-shadow: 0 1px 4px rgba(15, 41, 66, 0.06);
             }
-            [data-testid="stDataFrame"] th {
-                font-weight: 900 !important;
-                color: #0B1F33 !important;
-            }
-            [data-testid="stDataFrame"] td {
-                font-weight: 700 !important;
-            }
             .stTabs [data-baseweb="tab-list"] {
                 gap: 6px;
                 background: #FFFFFF;
@@ -1098,7 +1204,7 @@ def apply_style() -> None:
                 font-size: 14px;
             }
             .stTabs [aria-selected="true"] {
-                background: #0F2942 !important;
+                background: #1D4ED8 !important;
                 color: #FFFFFF !important;
             }
             .stButton > button, .stDownloadButton > button {
@@ -1124,6 +1230,47 @@ def render_table_ar(df: pd.DataFrame, empty_msg: str = "لا توجد سجلات
         st.markdown(f'<div class="empty-box">{html.escape(empty_msg)}</div>', unsafe_allow_html=True)
     else:
         st.dataframe(df, use_container_width=True, hide_index=True)
+
+
+def render_classic_report_table(df: pd.DataFrame, empty_msg: str = "لا توجد بيانات للتقرير", show_total_nums: bool = False) -> None:
+    if df.empty:
+        st.markdown(f'<div class="empty-box">{html.escape(empty_msg)}</div>', unsafe_allow_html=True)
+        return
+    ths = "".join(f"<th>{html.escape(str(c))}</th>" for c in df.columns)
+    trs = []
+    for _, r in df.iterrows():
+        tds = []
+        for c, v in zip(df.columns, r):
+            if isinstance(v, float):
+                txt = f"{v:,.2f}"
+            else:
+                txt = str(v)
+            tds.append(f"<td>{html.escape(txt)}</td>")
+        trs.append(f"<tr>{''.join(tds)}</tr>")
+
+    total_row_html = ""
+    if show_total_nums:
+        tot_tds = []
+        for idx, c in enumerate(df.columns):
+            if idx == 0:
+                tot_tds.append("<td>الإجمالي</td>")
+            elif pd.api.types.is_numeric_dtype(df[c]) and "نسبة" not in str(c) and "%" not in str(c):
+                tot_tds.append(f"<td>{float(df[c].sum()):,.2f}</td>")
+            else:
+                tot_tds.append("<td>—</td>")
+        total_row_html = f"<tr class='total-row'>{''.join(tot_tds)}</tr>"
+
+    st.markdown(
+        f"""
+        <div class="report-sheet">
+            <table class="report-table">
+                <thead><tr>{ths}</tr></thead>
+                <tbody>{''.join(trs)}{total_row_html}</tbody>
+            </table>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 def render_printable_sheet(
@@ -1336,21 +1483,22 @@ if qp_token and hmac.compare_digest(str(qp_token), org["mgmt_report_token"]):
     logo_uri = get_logo_data_uri(org)
     if logo_uri:
         st.image(logo_uri, width=120)
-    st.markdown(f'<div class="hdr"><h3 style="margin:0;">{html.escape(org["name"])} — تقارير الإدارة (قراءة فقط)</h3></div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="hdr"><h3 class="hdr-title">{html.escape(org["name"])} — تقارير الإدارة (قراءة فقط)</h3></div>', unsafe_allow_html=True)
     c1, c2, c3 = st.columns(3)
     c1.metric("الصندوق (1101)", f"{bals.get('1101', 0):,.2f} {CURRENCY}")
     c2.metric("البنك (1102)", f"{bals.get('1102', 0):,.2f} {CURRENCY}")
     c3.metric("الشبكة / نقاط البيع (1103)", f"{bals.get('1103', 0):,.2f} {CURRENCY}")
-    render_table_ar(build_trial_balance(conn, bals), "لا توجد حسابات")
+    render_classic_report_table(build_trial_balance(conn, bals), "لا توجد حسابات", show_total_nums=True)
     st.stop()
 
 st.session_state.setdefault("user", None)
 st.session_state.setdefault("nav_key", "dashboard")
+st.session_state.setdefault("reports_tab", "tb")
 if st.session_state.user is None:
     logo_uri = get_logo_data_uri(org)
     if logo_uri:
         st.image(logo_uri, width=110)
-    st.markdown(f'<div class="hdr"><h3 style="margin:0;">🏛️ {html.escape(org["name"])}</h3><small>قاعدة البيانات: {html.escape(DB_PATH)}</small></div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="hdr"><h3 class="hdr-title">{icon_svg("providers", 22)} {html.escape(org["name"])}</h3><small>قاعدة البيانات: {html.escape(DB_PATH)}</small></div>', unsafe_allow_html=True)
     st.info("الدخول: `admin` / `Admin@12345` أو `accountant` / `Accountant@12345`")
     with st.form("login"):
         u = st.text_input("اسم المستخدم", value="admin")
@@ -1367,39 +1515,53 @@ if st.session_state.user is None:
 user = st.session_state.user
 
 NAV = [
-    ("dashboard", "📊 لوحة التحكم"),
-    ("customers", "👥 العملاء"),
-    ("eligibility", "🧮 كشف أهلية التمويل"),
-    ("providers", "🏦 البنوك وشركات التمويل"),
-    ("vouchers", "🧾 السندات ومراجعتها"),
-    ("treasury", "💳 الصندوق والبنك والشبكة"),
-    ("journals", "📒 القيود اليومية"),
-    ("accounts", "🌳 شجرة الحسابات"),
-    ("reports", "📑 التقارير المالية (ميزان/أستاذ/دخل/مركز)"),
-    ("partners", "🤝 الشركاء وتقرير الأرباح"),
-    ("settings", "⚙️ الإعدادات ورابط الإدارة"),
+    ("dashboard", "لوحة التحكم"),
+    ("customers", "العملاء"),
+    ("eligibility", "كشف أهلية التمويل"),
+    ("providers", "البنوك وشركات التمويل"),
+    ("vouchers", "السندات ومراجعتها"),
+    ("treasury", "الصندوق والبنك والشبكة"),
+    ("journals", "القيود اليومية"),
+    ("accounts", "شجرة الحسابات"),
+    ("reports", "التقارير المالية"),
+    ("partners", "الشركاء وتقرير الأرباح"),
+    ("settings", "الإعدادات ورابط الإدارة"),
 ]
 
 with st.sidebar:
     logo_uri = get_logo_data_uri(org)
     if logo_uri:
-        st.image(logo_uri, width=115)
-    st.markdown(f"### 🏛️ {org['name']}")
+        st.image(logo_uri, width=112)
+    st.markdown(
+        f'<div class="sb-brand">{icon_svg("providers", 19)}<span>{html.escape(org["name"])}</span></div>',
+        unsafe_allow_html=True,
+    )
+    nav_keys = [k for k, _ in NAV]
+    current_idx = nav_keys.index(st.session_state.nav_key) if st.session_state.nav_key in nav_keys else 0
     nav = st.radio(
         "القائمة",
-        [k for k, _ in NAV],
-        index=[k for k, _ in NAV].index(st.session_state.nav_key) if st.session_state.nav_key in dict(NAV) else 0,
+        nav_keys,
+        index=current_idx,
         format_func=lambda k: dict(NAV)[k],
         key="sidebar_nav_radio",
+        label_visibility="collapsed",
     )
     st.session_state.nav_key = nav
-    if st.button("🚪 تسجيل الخروج", use_container_width=True):
+
+    items_html = []
+    for k, lbl in NAV:
+        active_cls = " active" if k == nav else ""
+        items_html.append(f'<div class="sb-item{active_cls}">{icon_svg(k, 16)}<span>{html.escape(lbl)}</span></div>')
+    st.markdown("".join(items_html), unsafe_allow_html=True)
+
+    st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
+    if st.button("تسجيل الخروج", use_container_width=True):
         st.session_state.user = None
         st.rerun()
 
 bals = compute_balances(conn)
 st.markdown(
-    f'<div class="hdr"><h3 style="margin:0;">{html.escape(dict(NAV)[nav])}</h3><span style="font-size:13px;color:#334155;font-weight:900;">{html.escape(org["name"])}</span></div>',
+    f'<div class="hdr"><h3 class="hdr-title">{icon_svg(nav, 22)}<span>{html.escape(dict(NAV)[nav])}</span></h3><span style="font-size:13px;color:#334155;font-weight:900;">{html.escape(org["name"])}</span></div>',
     unsafe_allow_html=True,
 )
 
@@ -1418,19 +1580,19 @@ if nav == "dashboard":
         <div class="kpi-row">
             <div class="kpi-card kpi-teal">
                 <div><div class="kpi-label">الصندوق (1101)</div><div class="kpi-val">{bals.get('1101', 0):,.2f} {CURRENCY}</div></div>
-                <div class="kpi-ico">👛</div>
+                <div class="kpi-ico">{icon_svg("treasury", 30)}</div>
             </div>
             <div class="kpi-card kpi-blue">
                 <div><div class="kpi-label">البنك (1102)</div><div class="kpi-val">{bals.get('1102', 0):,.2f} {CURRENCY}</div></div>
-                <div class="kpi-ico">🏦</div>
+                <div class="kpi-ico">{icon_svg("providers", 30)}</div>
             </div>
             <div class="kpi-card kpi-navy">
                 <div><div class="kpi-label">الشبكة / نقاط البيع (1103)</div><div class="kpi-val">{bals.get('1103', 0):,.2f} {CURRENCY}</div></div>
-                <div class="kpi-ico">💳</div>
+                <div class="kpi-ico">{icon_svg("vouchers", 30)}</div>
             </div>
             <div class="kpi-card kpi-indigo">
                 <div><div class="kpi-label">صافي الربح</div><div class="kpi-val">{rev - exp:,.2f} {CURRENCY}</div></div>
-                <div class="kpi-ico">📈</div>
+                <div class="kpi-ico">{icon_svg("reports", 30)}</div>
             </div>
         </div>
         """,
@@ -1439,7 +1601,7 @@ if nav == "dashboard":
 
     ch1, ch2 = st.columns([1.35, 1])
     with ch1:
-        st.markdown('<div class="panel-card"><div class="panel-title">📊 الأرباح والخسائر (الإيرادات مقابل المصروفات)</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="panel-card"><div class="panel-title">{icon_svg("reports", 18)}<span>الأرباح والخسائر (الإيرادات مقابل المصروفات)</span></div>', unsafe_allow_html=True)
         df_jv_m = pd.read_sql_query(
             "SELECT j_date, debit_code, credit_code, amount FROM journal_entries WHERE status='Posted' AND j_date BETWEEN ? AND ?",
             conn,
@@ -1462,7 +1624,7 @@ if nav == "dashboard":
         st.markdown("</div>", unsafe_allow_html=True)
 
     with ch2:
-        st.markdown('<div class="panel-card"><div class="panel-title">⚖️ الميزانية العمومية وتوزيع الأصول</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="panel-card"><div class="panel-title">{icon_svg("accounts", 18)}<span>الميزانية العمومية وتوزيع الأصول</span></div>', unsafe_allow_html=True)
         cash_pos = max(0.0, bals.get("1101", 0.0))
         bank_pos = max(0.0, bals.get("1102", 0.0))
         pos_pos = max(0.0, bals.get("1103", 0.0))
@@ -1497,7 +1659,7 @@ if nav == "dashboard":
 
     bot1, bot2 = st.columns([1.25, 1])
     with bot1:
-        st.markdown('<div class="panel-card"><div class="panel-title">🕒 أحدث الحركات</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="panel-card"><div class="panel-title">{icon_svg("journals", 18)}<span>أحدث الحركات</span></div>', unsafe_allow_html=True)
         q_sql = ""
         params_q: list[object] = []
         if dash_q.strip():
@@ -1513,21 +1675,24 @@ if nav == "dashboard":
         if not df_recent.empty:
             src_map = {"voucher": "سند", "partner_capital": "رأس مال", "partner_draw": "مسحوبات", "manual": "قيد عام"}
             df_recent["النوع"] = df_recent["النوع"].map(lambda s: src_map.get(s, s))
-        render_table_ar(df_recent, "لا توجد حركات حديثة")
+        render_classic_report_table(df_recent, "لا توجد حركات حديثة")
         st.markdown("</div>", unsafe_allow_html=True)
 
     with bot2:
-        st.markdown('<div class="panel-card"><div class="panel-title">📑 التقارير المتاحة</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="panel-card"><div class="panel-title">{icon_svg("reports", 18)}<span>التقارير المتاحة</span></div>', unsafe_allow_html=True)
         r_c1, r_c2 = st.columns(2)
         if r_c1.button("ميزان المراجعة", use_container_width=True, key="qr_tb"):
             st.session_state.nav_key = "reports"
+            st.session_state.reports_tab = "tb"
             st.rerun()
         if r_c2.button("الأرباح والخسائر", use_container_width=True, key="qr_inc"):
             st.session_state.nav_key = "reports"
+            st.session_state.reports_tab = "inc"
             st.rerun()
         r_c3, r_c4 = st.columns(2)
         if r_c3.button("المركز المالي", use_container_width=True, key="qr_bs"):
             st.session_state.nav_key = "reports"
+            st.session_state.reports_tab = "bs"
             st.rerun()
         if r_c4.button("تقرير الشركاء", use_container_width=True, key="qr_pt"):
             st.session_state.nav_key = "partners"
@@ -1535,7 +1700,7 @@ if nav == "dashboard":
         st.markdown("</div>", unsafe_allow_html=True)
 
     st.divider()
-    st.subheader("📊 تقرير الربح من المدفوع موزع على الشركاء")
+    st.subheader("تقرير الربح من المدفوع موزع على الشركاء")
     dash_pct = st.number_input("نسبة الربح التقديري من المدفوع (عند عدم تسجيل ربح صريح %)", min_value=0.0, max_value=100.0, value=100.0, step=1.0, key="dash_profit_pct")
     df_cust_d, df_pt_sum_d, _ = build_customer_profit_reports(conn, fallback_profit_pct=float(dash_pct))
     if dash_q.strip() and not df_cust_d.empty:
@@ -1544,12 +1709,12 @@ if nav == "dashboard":
             df_cust_d["العميل"].astype(str).str.contains(q, case=False, na=False)
             | df_cust_d["الرمز"].astype(str).str.contains(q, case=False, na=False)
         ]
-    render_table_ar(df_cust_d, "لا توجد بيانات ربح للعملاء")
+    render_classic_report_table(df_cust_d, "لا توجد بيانات ربح للعملاء", show_total_nums=True)
     if not df_pt_sum_d.empty:
         st.markdown("**ملخص وإجمالي مجموع حصص كل شريك**")
-        render_table_ar(df_pt_sum_d, "لا يوجد شركاء")
+        render_classic_report_table(df_pt_sum_d, "لا يوجد شركاء", show_total_nums=True)
     if not df_cust_d.empty:
-        st.download_button("⬇️ تصدير تقرير الربح من المدفوع (CSV)", df_cust_d.to_csv(index=False).encode("utf-8-sig"), "تقرير_التحكم_الربح_من_المدفوع.csv", "text/csv")
+        st.download_button("تصدير تقرير الربح من المدفوع (CSV)", df_cust_d.to_csv(index=False).encode("utf-8-sig"), "تقرير_التحكم_الربح_من_المدفوع.csv", "text/csv")
         tot_shares_all = float(df_pt_sum_d["إجمالي الحصص"].sum()) if not df_pt_sum_d.empty else 0.0
         tot_profit_due = float(df_pt_sum_d["صافي مستحق الأرباح"].sum()) if not df_pt_sum_d.empty else 0.0
         tot_equity_due = float(df_pt_sum_d["إجمالي الحقوق (رأس المال + أرباح - مسحوبات)"].sum()) if not df_pt_sum_d.empty else 0.0
@@ -1570,7 +1735,7 @@ if nav == "dashboard":
            FROM assessments ORDER BY id DESC LIMIT 15""",
         conn,
     )
-    render_table_ar(df_a, "لا توجد كشوف أهلية مسجلة")
+    render_classic_report_table(df_a, "لا توجد كشوف أهلية مسجلة")
 
 elif nav == "customers":
     df_c = pd.read_sql_query("SELECT * FROM customers ORDER BY id DESC", conn)
@@ -1583,11 +1748,11 @@ elif nav == "customers":
     render_table_ar(df_c_view, "لا يوجد عملاء مسجلون")
 
     t1, t2, t3, t4, t5 = st.tabs([
-        "➕ إضافة عميل",
-        "✏️ تعديل عميل",
-        "🗑️ حذف عميل",
-        "💰 تسجيل دفعة وربح",
-        "📊 تقرير الربح من المدفوع للشركاء",
+        "إضافة عميل",
+        "تعديل عميل",
+        "حذف عميل",
+        "تسجيل دفعة وربح",
+        "تقرير الربح من المدفوع للشركاء",
     ])
 
     with t1:
@@ -1715,7 +1880,7 @@ elif nav == "customers":
                 profit_pct = c4.number_input("نسبة الربح من المدفوع %", min_value=0.0, max_value=100.0, value=100.0, step=1.0)
                 profit_override = c5.number_input("ربح مباشر (0 = تلقائي)", min_value=0.0, value=0.0, step=100.0)
                 notes_p = st.text_input("ملاحظات الدفعة / الربح")
-                if st.form_submit_button("💾 حفظ الدفعة وترحيل الربح للشركاء", use_container_width=True) and paid_add > 0:
+                if st.form_submit_button("حفظ الدفعة وترحيل الربح للشركاء", use_container_width=True) and paid_add > 0:
                     calc_profit = round(float(profit_override), 2) if profit_override > 0 else round(float(paid_add) * (float(profit_pct) / 100.0), 2)
                     new_paid_total = float(crow["paid_amount"]) + float(paid_add)
                     conn.execute("UPDATE customers SET paid_amount = ? WHERE id = ?", (new_paid_total, int(cid_p)))
@@ -1743,18 +1908,18 @@ elif nav == "customers":
         m3.metric("إجمالي الحصص الموزعة", f"{tot_shares_all:,.2f} {CURRENCY}")
         m4.metric("صافي مستحق الأرباح", f"{tot_profit_due:,.2f} {CURRENCY}")
 
-        st.markdown("**جدول الربح من المدفوع لكل عميل (صف واحد لكل عميل)**")
-        render_table_ar(df_cust_profit, "لا توجد بيانات ربح للعملاء")
+        st.markdown("**الربح من المدفوع لكل عميل**")
+        render_classic_report_table(df_cust_profit, "لا توجد بيانات ربح للعملاء", show_total_nums=True)
 
         st.markdown("**ملخص وإجمالي مجموع حصص كل شريك**")
-        render_table_ar(df_pt_sum, "لا يوجد شركاء مسجلون")
+        render_classic_report_table(df_pt_sum, "لا يوجد شركاء مسجلون", show_total_nums=True)
 
-        with st.expander("عرض تفصيل التوزيع حسب العميل والشريك (مفصّل)"):
-            render_table_ar(df_cust_partner_dist, "لا توجد تفاصيل")
+        with st.expander("عرض تفصيل التوزيع حسب العميل والشريك"):
+            render_classic_report_table(df_cust_partner_dist, "لا توجد تفاصيل")
 
         if not df_cust_profit.empty:
             st.download_button(
-                "⬇️ تصدير تقرير الربح من المدفوع (CSV)",
+                "تصدير تقرير الربح من المدفوع (CSV)",
                 df_cust_profit.to_csv(index=False).encode("utf-8-sig"),
                 "تقرير_الربح_من_المدفوع_للعملاء.csv",
                 "text/csv",
@@ -1772,7 +1937,7 @@ elif nav == "customers":
             page2_html=page2_body,
         )
         st.download_button(
-            "🖨️ تحميل التقرير للطباعة (HTML)",
+            "تحميل التقرير للطباعة (HTML)",
             cust_profit_html.encode("utf-8"),
             "تقرير_الربح_من_المدفوع_للشركاء.html",
             "text/html",
@@ -1837,7 +2002,7 @@ elif nav == "eligibility":
                 st.session_state["last_reports"] = reports
 
     for idx, r in enumerate(st.session_state.get("last_reports", [])):
-        badge = "✅ مؤهل" if r["eligible"] else "❌ غير مؤهل"
+        badge = "مؤهل" if r["eligible"] else "غير مؤهل"
         office_pct = st.number_input("نسبة ربح/أتعاب المكتب من المبلغ التقديري (%)", min_value=0.0, max_value=100.0, value=10.0, step=0.5, key=f"office_pct_{idx}")
         office_profit = round(float(r["estimated_amount"]) * (office_pct / 100.0), 2)
         st.markdown(
@@ -1862,7 +2027,7 @@ elif nav == "eligibility":
             unsafe_allow_html=True,
         )
         if r["eligible"] and r["estimated_amount"] > 0:
-            if st.button(f"➕ ترحيل ربح المكتب ({office_profit:,.2f} {CURRENCY}) إلى تقرير الشركاء", key=f"push_profit_{idx}"):
+            if st.button(f"ترحيل ربح المكتب ({office_profit:,.2f} {CURRENCY}) إلى تقرير الشركاء", key=f"push_profit_{idx}"):
                 conn.execute(
                     "INSERT INTO customer_profits (customer_code, customer_name, tx_ref, realized_date, profit_amount, collected_amount, notes, created_by) VALUES (?,?,?,?,?,?,?,?)",
                     ("ELIG", r["customer_name"], f"ELG-{r['provider_name'][:12]}", date.today().isoformat(), office_profit, 0.0, f"من كشف أهلية ({r['provider_name']}) - قسط {r['monthly_installment']:,.2f}", user["username"]),
@@ -1879,7 +2044,7 @@ elif nav == "eligibility":
            FROM assessments ORDER BY id DESC""",
         conn,
     )
-    render_table_ar(df_elig_hist, "لا توجد كشوف أهلية مسجلة")
+    render_classic_report_table(df_elig_hist, "لا توجد كشوف أهلية مسجلة")
 
 elif nav == "providers":
     df_p = pd.read_sql_query(
@@ -1896,7 +2061,7 @@ elif nav == "providers":
         "fee_cap": "سقف الرسوم", "max_amount": "أقصى مبلغ", "active": "الحالة",
     })
     render_table_ar(df_p_view, "لا توجد جهات تمويلية مسجلة")
-    p_add, p_edit, p_del = st.tabs(["➕ إضافة جهة", "✏️ تعديل جهة", "🗑️ حذف جهة"])
+    p_add, p_edit, p_del = st.tabs(["إضافة جهة", "تعديل جهة", "حذف جهة"])
     with p_add:
         with st.form("p_add_form", clear_on_submit=True):
             c1, c2, c3, c4 = st.columns(4)
@@ -1982,7 +2147,7 @@ elif nav == "vouchers":
             "status": "الحالة", "created_by": "المستخدم",
         })
 
-    t_add, t_edit, t_del, t_rev = st.tabs(["➕ إضافة سند", "✏️ تعديل سند", "🗑️ حذف سند", "🖨️ قائمة السندات والطباعة"])
+    t_add, t_edit, t_del, t_rev = st.tabs(["إضافة سند", "تعديل سند", "حذف سند", "قائمة السندات والطباعة"])
 
     with t_add:
         with st.form("v_add", clear_on_submit=True):
@@ -2061,7 +2226,7 @@ elif nav == "vouchers":
                 st.rerun()
 
     with t_rev:
-        render_table_ar(df_v_view, "لا توجد سندات مسجلة")
+        render_classic_report_table(df_v_view, "لا توجد سندات مسجلة")
         if not df_v.empty:
             vid_p = st.selectbox("اختر سنداً للمراجعة أو الطباعة", df_v["id"].tolist(), format_func=lambda i: f"{df_v.loc[df_v['id']==i,'voucher_no'].iloc[0]} — {df_v.loc[df_v['id']==i,'party'].iloc[0]}", key="v_rev_sel")
             c1, c2, c3 = st.columns(3)
@@ -2082,11 +2247,11 @@ elif nav == "vouchers":
                 st.rerun()
             vrow_p = df_v[df_v["id"] == vid_p].iloc[0]
             voucher_html = render_printable_voucher(vrow_p, org, acc_names)
-            st.download_button("⬇️ تحميل السند", voucher_html.encode("utf-8"), f"سند_{vrow_p['voucher_no']}.html", "text/html")
+            st.download_button("تحميل السند", voucher_html.encode("utf-8"), f"سند_{vrow_p['voucher_no']}.html", "text/html")
             components.html(voucher_html, height=420, scrolling=True)
 
 elif nav == "treasury":
-    tb1, tb2, tb3 = st.tabs(["💵 الصندوق (1101)", "🏧 البنك (1102)", "💳 الشبكة / نقاط البيع (1103)"])
+    tb1, tb2, tb3 = st.tabs(["الصندوق (1101)", "البنك (1102)", "الشبكة / نقاط البيع (1103)"])
     for tab, code, title in [(tb1, "1101", "الصندوق الرئيسي"), (tb2, "1102", "البنك الرئيسي"), (tb3, "1103", "الشبكة / نقاط البيع")]:
         with tab:
             st.metric(title, f"{bals.get(code, 0):,.2f} {CURRENCY}")
@@ -2097,7 +2262,7 @@ elif nav == "treasury":
                 conn,
                 params=(code, code),
             )
-            render_table_ar(df_t, "لا توجد حركات مسجلة لهذا الحساب")
+            render_classic_report_table(df_t, "لا توجد حركات مسجلة لهذا الحساب", show_total_nums=True)
 
 elif nav == "journals":
     df_j = pd.read_sql_query(
@@ -2110,7 +2275,7 @@ elif nav == "journals":
     if not df_j.empty:
         src_map = {"voucher": "سند", "partner_capital": "رأس مال شريك", "partner_draw": "مسحوبات شريك", "manual": "يدوي"}
         df_j["المصدر"] = df_j["المصدر"].map(lambda s: src_map.get(s, s))
-    render_table_ar(df_j, "لا توجد قيود يومية مسجلة")
+    render_classic_report_table(df_j, "لا توجد قيود يومية مسجلة", show_total_nums=True)
     accs = conn.execute("SELECT code, name FROM accounts ORDER BY code").fetchall()
     acc_opts = {f"{a['code']} - {a['name']}": a["code"] for a in accs}
     with st.form("j_add", clear_on_submit=True):
@@ -2151,13 +2316,13 @@ elif nav == "accounts":
         )
         df_a_filtered = df_a_view[mask]
 
-    render_table_ar(df_a_filtered, "لا توجد حسابات مسجلة")
-    st.download_button("⬇️ تصدير شجرة الحسابات (CSV)", df_a_view.to_csv(index=False).encode("utf-8-sig"), "شجرة_الحسابات.csv", "text/csv")
+    render_classic_report_table(df_a_filtered, "لا توجد حسابات مسجلة")
+    st.download_button("تصدير شجرة الحسابات (CSV)", df_a_view.to_csv(index=False).encode("utf-8-sig"), "شجرة_الحسابات.csv", "text/csv")
 
     acc_types = ["أصول", "خصوم", "حقوق ملكية", "إيرادات", "مصروفات"]
     bal_types = ["مدين", "دائن"]
 
-    acc_add, acc_edit, acc_del = st.tabs(["➕ إضافة حساب", "✏️ تعديل حساب", "🗑️ حذف حساب"])
+    acc_add, acc_edit, acc_del = st.tabs(["إضافة حساب", "تعديل حساب", "حذف حساب"])
 
     with acc_add:
         with st.form("acc_add_form", clear_on_submit=True):
@@ -2167,7 +2332,7 @@ elif nav == "accounts":
             type_new = c3.selectbox("النوع", acc_types)
             bal_new = c4.selectbox("طبيعة الرصيد", bal_types, index=0 if type_new in ("أصول", "مصروفات") else 1)
             open_new = c5.number_input("الرصيد الافتتاحي", min_value=0.0, value=0.0, step=100.0)
-            if st.form_submit_button("💾 حفظ الحساب"):
+            if st.form_submit_button("حفظ الحساب"):
                 clean_code = code_new.strip()
                 clean_name = name_new.strip()
                 if not clean_code or not clean_name:
@@ -2204,7 +2369,7 @@ elif nav == "accounts":
                 type_e = c3.selectbox("النوع", acc_types, index=acc_types.index(str(arow["acc_type"])) if str(arow["acc_type"]) in acc_types else 0)
                 bal_e = c4.selectbox("طبيعة الرصيد", bal_types, index=bal_types.index(str(arow["bal_type"])) if str(arow["bal_type"]) in bal_types else 0)
                 open_e = c5.number_input("الرصيد الافتتاحي", min_value=0.0, value=float(arow["opening_bal"]), step=100.0)
-                if st.form_submit_button("💾 تحديث الحساب") and name_e.strip():
+                if st.form_submit_button("تحديث الحساب") and name_e.strip():
                     conn.execute(
                         "UPDATE accounts SET name=?, acc_type=?, bal_type=?, opening_bal=? WHERE code=?",
                         (name_e.strip(), type_e, bal_e, float(open_e), str(sel_code_e)),
@@ -2252,31 +2417,47 @@ elif nav == "accounts":
                     st.rerun()
 
 elif nav == "reports":
-    rt1, rt2, rt3, rt4 = st.tabs(["⚖️ ميزان المراجعة", "📖 دفتر الأستاذ", "📉 قائمة الدخل (الأرباح والخسائر)", "🏛️ المركز المالي"])
+    rep_keys = ["tb", "led", "inc", "bs"]
+    rep_labels = {
+        "tb": "ميزان المراجعة",
+        "led": "دفتر الأستاذ",
+        "inc": "الأرباح والخسائر",
+        "bs": "المركز المالي",
+    }
+    picked_rep = st.radio(
+        "اختر التقرير",
+        rep_keys,
+        index=rep_keys.index(st.session_state.reports_tab) if st.session_state.reports_tab in rep_keys else 0,
+        format_func=lambda k: rep_labels[k],
+        horizontal=True,
+        key="reports_selector_radio",
+    )
+    st.session_state.reports_tab = picked_rep
+
     df_tb = build_trial_balance(conn, bals)
 
-    with rt1:
+    if picked_rep == "tb":
         tot_dr = float(df_tb["رصيد ختامي مدين"].sum()) if not df_tb.empty else 0.0
         tot_cr = float(df_tb["رصيد ختامي دائن"].sum()) if not df_tb.empty else 0.0
         c1, c2, c3 = st.columns(3)
         c1.metric("إجمالي مدين", f"{tot_dr:,.2f} {CURRENCY}")
         c2.metric("إجمالي دائن", f"{tot_cr:,.2f} {CURRENCY}")
         c3.metric("الفرق", f"{tot_dr - tot_cr:,.2f} {CURRENCY}")
-        render_table_ar(df_tb, "لا توجد حسابات")
-        st.download_button("⬇️ تصدير ميزان المراجعة", df_tb.to_csv(index=False).encode("utf-8-sig"), "ميزان_المراجعة.csv", "text/csv")
+        render_classic_report_table(df_tb, "لا توجد حسابات", show_total_nums=True)
+        st.download_button("تصدير ميزان المراجعة", df_tb.to_csv(index=False).encode("utf-8-sig"), "ميزان_المراجعة.csv", "text/csv")
         components.html(render_printable_sheet("ميزان المراجعة", org, df_to_html_table(df_tb)), height=420, scrolling=True)
 
-    with rt2:
+    elif picked_rep == "led":
         accs = conn.execute("SELECT code, name, bal_type, opening_bal FROM accounts ORDER BY code").fetchall()
         acc_map = {f"{a['code']} - {a['name']}": a for a in accs}
         pick = st.selectbox("اختر الحساب", list(acc_map.keys()))
         ar = acc_map[pick]
         df_led = build_ledger(conn, ar["code"], ar["bal_type"], float(ar["opening_bal"]))
-        render_table_ar(df_led, "لا توجد حركات")
-        st.download_button("⬇️ تصدير دفتر الأستاذ", df_led.to_csv(index=False).encode("utf-8-sig"), f"دفتر_أستاذ_{ar['code']}.csv", "text/csv")
+        render_classic_report_table(df_led, "لا توجد حركات", show_total_nums=True)
+        st.download_button("تصدير دفتر الأستاذ", df_led.to_csv(index=False).encode("utf-8-sig"), f"دفتر_أستاذ_{ar['code']}.csv", "text/csv")
         components.html(render_printable_sheet(f"دفتر الأستاذ — {pick}", org, df_to_html_table(df_led)), height=400, scrolling=True)
 
-    with rt3:
+    elif picked_rep == "inc":
         accs = conn.execute("SELECT code, name, acc_type FROM accounts ORDER BY code").fetchall()
         rev_rows = [{"الحساب": f"{a['code']} - {a['name']}", "المبلغ": round(bals.get(a["code"], 0.0), 2)} for a in accs if a["acc_type"] == "إيرادات"]
         exp_rows = [{"الحساب": f"{a['code']} - {a['name']}", "المبلغ": round(bals.get(a["code"], 0.0), 2)} for a in accs if a["acc_type"] == "مصروفات"]
@@ -2288,9 +2469,9 @@ elif nav == "reports":
         c2.metric("إجمالي المصروفات", f"{tot_exp:,.2f} {CURRENCY}")
         c3.metric("صافي الربح / الخسارة", f"{net_inc:,.2f} {CURRENCY}")
         st.markdown("**الإيرادات**")
-        render_table_ar(pd.DataFrame(rev_rows), "لا توجد إيرادات")
+        render_classic_report_table(pd.DataFrame(rev_rows), "لا توجد إيرادات", show_total_nums=True)
         st.markdown("**المصروفات**")
-        render_table_ar(pd.DataFrame(exp_rows), "لا توجد مصروفات")
+        render_classic_report_table(pd.DataFrame(exp_rows), "لا توجد مصروفات", show_total_nums=True)
         inc_html = (
             "<h4>الإيرادات</h4>" + df_to_html_table(pd.DataFrame(rev_rows))
             + "<h4>المصروفات</h4>" + df_to_html_table(pd.DataFrame(exp_rows))
@@ -2298,7 +2479,7 @@ elif nav == "reports":
         )
         components.html(render_printable_sheet("قائمة الدخل (الأرباح والخسائر)", org, inc_html), height=420, scrolling=True)
 
-    with rt4:
+    else:
         accs = conn.execute("SELECT code, name, acc_type FROM accounts ORDER BY code").fetchall()
         rev_tot = sum(bals.get(a["code"], 0.0) for a in accs if a["acc_type"] == "إيرادات")
         exp_tot = sum(bals.get(a["code"], 0.0) for a in accs if a["acc_type"] == "مصروفات")
@@ -2318,10 +2499,10 @@ elif nav == "reports":
         col_a, col_l = st.columns(2)
         with col_a:
             st.markdown("**الأصول**")
-            render_table_ar(pd.DataFrame(assets), "لا توجد أصول")
+            render_classic_report_table(pd.DataFrame(assets), "لا توجد أصول", show_total_nums=True)
         with col_l:
             st.markdown("**الخصوم وحقوق الملكية**")
-            render_table_ar(pd.DataFrame(liab + eq), "لا توجد خصوم أو حقوق ملكية")
+            render_classic_report_table(pd.DataFrame(liab + eq), "لا توجد خصوم أو حقوق ملكية", show_total_nums=True)
         bs_html = (
             "<h4>الأصول</h4>" + df_to_html_table(pd.DataFrame(assets))
             + "<h4>الخصوم وحقوق الملكية</h4>" + df_to_html_table(pd.DataFrame(liab + eq))
@@ -2340,12 +2521,12 @@ elif nav == "partners":
     col_sync1, col_sync2, col_sync3, col_sync4 = st.columns([2, 1.5, 1.3, 1.2])
     sync_dr = cash_opts[col_sync1.selectbox("حساب إيداع/مزامنة رأس المال", list(cash_opts.keys()), index=min(1, len(cash_opts) - 1), key="sync_cap_dr")]
     col_sync2.metric("إجمالي رؤوس أموال الشركاء", f"{total_capital:,.2f} {CURRENCY}")
-    if col_sync3.button("🔄 مزامنة وترحيل", use_container_width=True):
+    if col_sync3.button("مزامنة وترحيل", use_container_width=True):
         cnt = sync_all_partners_capital(conn, debit_acc_code=str(sync_dr), username=str(user["username"]), force_update=True)
         conn.commit()
         st.success(f"تمت مزامنة وترحيل {cnt} قيد رأس مال.")
         st.rerun()
-    if col_sync4.button("♻️ استعادة الشركاء", use_container_width=True, disabled=not df_pt.empty):
+    if col_sync4.button("استعادة الشركاء", use_container_width=True, disabled=not df_pt.empty):
         added = seed_default_partners(conn, debit_acc_code=str(sync_dr), username=str(user["username"]))
         conn.commit()
         st.success(f"تمت استعادة {added} شركاء مع حساباتهم.")
@@ -2359,7 +2540,7 @@ elif nav == "partners":
     if not df_pt.empty and abs(total_share - 100.0) > 0.01:
         st.warning(f"مجموع نسب الشركاء الحالي {total_share:.2f}% (يفضل أن يساوي 100%).")
 
-    pt_list, pt_add, pt_edit, pt_del = st.tabs(["📋 قائمة الشركاء", "➕ إضافة شريك", "✏️ تعديل شريك", "🗑️ حذف شريك"])
+    pt_list, pt_add, pt_edit, pt_del = st.tabs(["قائمة الشركاء", "إضافة شريك", "تعديل شريك", "حذف شريك"])
     with pt_list:
         search_pt = st.text_input("بحث في قائمة الشركاء (بالاسم أو رقم الحساب)", key="pt_search")
         df_pt_filtered = df_pt_view
@@ -2371,7 +2552,7 @@ elif nav == "partners":
                 | df_pt_view["حساب المسحوبات"].astype(str).str.contains(q, case=False, na=False)
             )
             df_pt_filtered = df_pt_view[mask]
-        render_table_ar(df_pt_filtered, "لا يوجد شركاء مسجلون.")
+        render_classic_report_table(df_pt_filtered, "لا يوجد شركاء مسجلون.")
 
     with pt_add:
         with st.form("pt_add_form", clear_on_submit=True):
@@ -2462,8 +2643,8 @@ elif nav == "partners":
     st.subheader("تقرير الأرباح والمستحقات للشركاء")
     fb_pct_pt = st.number_input("نسبة الربح التقديري من المدفوع (عند عدم تسجيل ربح صريح %)", min_value=0.0, max_value=100.0, value=100.0, step=1.0, key="pt_fb_pct")
     df_cust_pt, df_pt_sum, df_dist = build_customer_profit_reports(conn, fallback_profit_pct=float(fb_pct_pt))
-    render_table_ar(df_pt_sum, "لا يوجد شركاء مسجلون")
-    render_table_ar(df_dist, "لا توجد أرباح موزعة")
+    render_classic_report_table(df_pt_sum, "لا يوجد شركاء مسجلون", show_total_nums=True)
+    render_classic_report_table(df_dist, "لا توجد أرباح موزعة", show_total_nums=True)
     if not df_pt.empty:
         st.subheader("إرسال رابط تقرير الإدارة عبر واتساب")
         base_url = st.text_input("رابط التطبيق الأساسي", value="http://localhost:8501")
@@ -2505,7 +2686,7 @@ elif nav == "settings":
 
     if user["role"] == "مدير النظام":
         st.divider()
-        st.subheader("⚠️ تصفير البيانات التشغيلية (البدء من الصفر)")
+        st.subheader("تصفير البيانات التشغيلية (البدء من الصفر)")
         confirm_zero = st.checkbox("أؤكد حذف جميع القيود والسندات والعملاء والشركاء وكشوف الأهلية وتصفير الأرصدة الافتتاحية")
         if st.button("تصفير البيانات الآن", type="primary", disabled=not confirm_zero):
             zero_operational_data(conn)
