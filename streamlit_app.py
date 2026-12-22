@@ -7,7 +7,7 @@ import re
 import secrets
 import sqlite3
 import urllib.parse
-from datetime import date, datetime
+from datetime import date
 
 import pandas as pd
 import streamlit as st
@@ -45,14 +45,7 @@ OFFICES: dict[str, dict[str, str]] = {
 
 CURRENCY = "ر.س"
 KIND_AR = {"receipt": "سند قبض", "payment": "سند صرف"}
-STATUS_AR = {"Draft": "مسودة", "Posted": "مرحّل", "Cancelled": "ملغي"}
 PAYMENT_TYPE_AR = {"cash": "كاش", "transfer": "تحويل بنكي", "pos": "شبكة", "credit": "آجل"}
-
-CORE_ACCOUNT_CODES = {
-    "1101", "1102", "1103", "1201",
-    "2101", "2102", "2103", "3100", "3200", "4101",
-    "5101", "5102", "5103",
-}
 
 DEFAULT_PARTNERS_SEED = [
     ("متلع سميليل سعود الميزاني المطيري", "", 33.33, 50000.0, 0.0),
@@ -683,7 +676,10 @@ elif nav == "vouchers":
             vid = int(cur.lastrowid)
             v = conn.execute("SELECT * FROM vouchers WHERE id=?", (vid,)).fetchone()
             dr, cr = (v["acc_code"], v["offset_code"]) if v["kind"] == "receipt" else (v["offset_code"], v["acc_code"])
-            conn.execute("INSERT INTO journal_entries (jv_no,j_date,debit_code,credit_code,amount,description,source_type,source_voucher_id,status,created_by) VALUES (?,?,?,?,?,'voucher',?,'Posted',?)", (f"قيد-{v['voucher_no']}", v["v_date"], dr, cr, float(v["amount"]), f"سند {v['voucher_no']} — {v['party']}", vid, user["username"]))
+            conn.execute(
+                "INSERT INTO journal_entries (jv_no,j_date,debit_code,credit_code,amount,description,source_type,source_voucher_id,status,created_by) VALUES (?,?,?,?,?,'voucher',?,'Posted',?)",
+                (f"قيد-{v['voucher_no']}", v["v_date"], dr, cr, float(v["amount"]), f"سند {v['voucher_no']} — {v['party']}", vid, user["username"]),
+            )
             conn.commit()
             st.rerun()
     df_v = pd.read_sql_query("SELECT voucher_no AS 'الرقم', kind AS 'النوع', v_date AS 'التاريخ', party AS 'الطرف', amount AS 'المبلغ', status AS 'الحالة' FROM vouchers ORDER BY id DESC", conn)
@@ -704,6 +700,10 @@ elif nav == "partners" and has_partners:
     render_table(df_pt, "لا يوجد شركاء", show_total=True)
     if not df_pt.empty:
         base_url = st.text_input("رابط التطبيق الأساسي", value="http://localhost:8501")
-        link = f"{base_url.rstrip('/')}/?report_token={org['mgmt_report_token']}"
+        report_link = f"{base_url.rstrip('/')}/?report_token={org['mgmt_report_token']}"
         for _, pt in df_pt.iterrows():
-            st.markdown(f"- **{pt['الشريك']}**: [إرسال واتساب]({build_whatsapp_url(str(pt['الجوال'] or ''), f'مرحباً {pt[\"الشريك\"]}، رابط التقرير: {link}')})")
+            p_name = str(pt["الشريك"])
+            p_phone = str(pt["الجوال"] or "")
+            msg = f"مرحباً {p_name}، رابط التقرير: {report_link}"
+            wa_url = build_whatsapp_url(p_phone, msg)
+            st.markdown(f"- **{html.escape(p_name)}**: [إرسال واتساب]({wa_url})")
