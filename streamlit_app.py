@@ -54,6 +54,7 @@ BANKS_SEED = [
 FINANCE_SEED = [
     ("إمكان (Emkan)", "التمويل الشخصي الفوري", 0.45, 0.3333, 4000.0, 7.90, 60, 1.0, 5000.0, 2500000.0),
     ("جيني (Jeeny)", "تمويل شخصي مرن", 0.45, 0.3333, 4000.0, 8.40, 48, 1.0, 5000.0, 1500000.0),
+    ("جيبي للتمويل (Jeby)", "تمويل شخصي رقمي", 0.45, 0.3333, 4000.0, 7.75, 60, 1.0, 5000.0, 1500000.0),
     ("تمويل الأولى", "التورق الشخصي", 0.45, 0.3333, 5000.0, 7.95, 48, 1.0, 5000.0, 3000000.0),
     ("سلفة للتمويل", "تمويل ميسر", 0.45, 0.3333, 4000.0, 8.90, 36, 1.0, 5000.0, 100000.0),
 ]
@@ -328,6 +329,38 @@ def seed_default_partners(conn: sqlite3.Connection, debit_acc_code: str = "1102"
     return added
 
 
+def ensure_default_providers(conn: sqlite3.Connection) -> None:
+    cur = conn.cursor()
+    if cur.execute("SELECT COUNT(*) FROM providers").fetchone()[0] == 0:
+        for row in BANKS_SEED:
+            cur.execute(
+                "INSERT INTO providers (kind, name, product, gov_dbr, priv_dbr, min_salary, apr, max_months, fee_pct, fee_cap, max_amount, active) VALUES ('bank', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+                row,
+            )
+        for row in FINANCE_SEED:
+            cur.execute(
+                "INSERT INTO providers (kind, name, product, gov_dbr, priv_dbr, min_salary, apr, max_months, fee_pct, fee_cap, max_amount, active) VALUES ('finance', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+                row,
+            )
+        return
+
+    # ضمان وجود شركة جيبي للتمويل في قواعد البيانات القائمة
+    jeby_name = "جيبي للتمويل (Jeby)"
+    exists_jeby = cur.execute(
+        "SELECT id FROM providers WHERE name LIKE '%جيبي%' OR name LIKE '%Jeby%' LIMIT 1"
+    ).fetchone()
+    if not exists_jeby:
+        cur.execute(
+            "INSERT INTO providers (kind, name, product, gov_dbr, priv_dbr, min_salary, apr, max_months, fee_pct, fee_cap, max_amount, active) VALUES ('finance', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+            ("جيبي للتمويل (Jeby)", "تمويل شخصي رقمي", 0.45, 0.3333, 4000.0, 7.75, 60, 1.0, 5000.0, 1500000.0),
+        )
+    else:
+        cur.execute(
+            "UPDATE providers SET kind='finance', active=1 WHERE id=?",
+            (int(exists_jeby["id"]),),
+        )
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     cur = conn.cursor()
     cur.executescript(
@@ -527,18 +560,7 @@ def init_db(conn: sqlite3.Connection) -> None:
                 "INSERT INTO accounts (code, name, acc_type, bal_type, opening_bal) VALUES ('3200', 'مسحوبات الشركاء', 'حقوق ملكية', 'مدين', 0.0)"
             )
 
-    if cur.execute("SELECT COUNT(*) FROM providers").fetchone()[0] == 0:
-        for row in BANKS_SEED:
-            cur.execute(
-                "INSERT INTO providers (kind, name, product, gov_dbr, priv_dbr, min_salary, apr, max_months, fee_pct, fee_cap, max_amount, active) VALUES ('bank', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
-                row,
-            )
-        for row in FINANCE_SEED:
-            cur.execute(
-                "INSERT INTO providers (kind, name, product, gov_dbr, priv_dbr, min_salary, apr, max_months, fee_pct, fee_cap, max_amount, active) VALUES ('finance', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
-                row,
-            )
-
+    ensure_default_providers(conn)
     seed_default_partners(conn, debit_acc_code="1102", username="system")
     sync_all_partners_capital(conn, debit_acc_code="1102", username="system", force_update=False)
     conn.commit()
@@ -853,6 +875,34 @@ def build_ledger(conn: sqlite3.Connection, code: str, bal_type: str, opening_bal
     return pd.DataFrame(rows)
 
 
+def audit_customer_profile(
+    salary: float,
+    installments: float,
+    obligations: float,
+    simah: str,
+    sector: str,
+    total_debt: float,
+    paid_amount: float,
+) -> list[str]:
+    notes: list[str] = []
+    sal = float(salary or 0.0)
+    tot_obl = float(installments or 0.0) + float(obligations or 0.0)
+    dbr_cap = 0.45 if sector in ("حكومي", "متقاعد") else 0.3333
+    if sal > 0:
+        dbr = tot_obl / sal
+        if dbr > dbr_cap:
+            notes.append(f"تحذير: نسبة التحمل ({dbr*100:.1f}%) تتجاوز الحد المسموح للقطاع ({dbr_cap*100:.1f}%).")
+        else:
+            notes.append(f"نسبة التحمل ضمن الحد ({dbr*100:.1f}% من {dbr_cap*100:.1f}%).")
+    else:
+        notes.append("تنبيه: الراتب المدخل 0 — يلزم إدخال الراتب لتدقيق الأهلية.")
+    if simah == "متعثر":
+        notes.append("تحذير: حالة سمة متعثر قد تمنع القبول الفوري.")
+    if float(paid_amount or 0.0) > float(total_debt or 0.0) and float(total_debt or 0.0) > 0:
+        notes.append("تنبيه: المدفوع أكبر من إجمالي الدين — راجع الدقة المحاسبية.")
+    return notes
+
+
 def calc_eligibility(
     customer_name: str,
     sector: str,
@@ -880,8 +930,10 @@ def calc_eligibility(
         reasons.append(f"تجاوز حد التحمل ({dbr_cap*100:.2f}%)")
     if float(req_amt) > float(p["max_amount"]):
         reasons.append(f"تجاوز سقف الجهة ({p['max_amount']:,.0f} {CURRENCY})")
+    if int(months) > int(p["max_months"]):
+        reasons.append(f"تجاوز المدة القصوى للجهة ({p['max_months']} شهر — تم ضبطها)")
 
-    ok = len(reasons) == 0
+    ok = (float(salary) >= float(p["min_salary"])) and (simah != "متعثر") and (avail_inst > 0) and (float(req_amt) <= float(p["max_amount"]))
     used_auto_cap = False
     if ok:
         if float(req_amt) > 0:
@@ -899,7 +951,7 @@ def calc_eligibility(
     net_recv = max(0.0, est_amt - fee)
 
     if not ok:
-        reason_text = " | ".join(reasons)
+        reason_text = " | ".join([x for x in reasons if "تم ضبطها" not in x])
     elif used_auto_cap:
         reason_text = "مستوفٍ للمعايير — تم التقدير تلقائياً على الحد الأقصى حسب القدرة لعدم إدخال مبلغ مطلوب"
     else:
@@ -969,9 +1021,12 @@ def apply_style() -> None:
                 color: #0B1F33;
             }
             .block-container {
-                padding-top: 0.9rem !important;
+                padding-top: 1.05rem !important;
                 padding-bottom: 2.0rem !important;
                 max-width: 1440px !important;
+            }
+            .dash-drop {
+                margin-top: 18px;
             }
             header[data-testid="stHeader"] {
                 background: transparent !important;
@@ -1514,8 +1569,9 @@ with st.sidebar:
 
 nav = st.session_state.nav_key
 bals = compute_balances(conn)
+hdr_extra_cls = " dash-drop" if nav == "dashboard" else ""
 st.markdown(
-    f'<div class="hdr"><h3 class="hdr-title">{icon_svg(nav, 22)}<span>{html.escape(dict(NAV)[nav])}</span></h3><span style="font-size:13px;color:#334155;font-weight:900;">{html.escape(org["name"])}</span></div>',
+    f'<div class="hdr{hdr_extra_cls}"><h3 class="hdr-title">{icon_svg(nav, 22)}<span>{html.escape(dict(NAV)[nav])}</span></h3><span style="font-size:13px;color:#334155;font-weight:900;">{html.escape(org["name"])}</span></div>',
     unsafe_allow_html=True,
 )
 
@@ -1699,11 +1755,23 @@ elif nav == "customers":
         "simah": "سمة", "total_debt": "إجمالي الدين", "paid_amount": "المدفوع",
         "entry_date": "التاريخ", "notes": "ملاحظات",
     })
-    render_table_ar(df_c_view, "لا يوجد عملاء مسجلون")
 
-    t1, t2, t3, t4, t5 = st.tabs([
-        "إضافة عميل", "تعديل عميل", "حذف عميل", "تسجيل دفعة وربح", "تقرير الربح من المدفوع للشركاء",
+    t_list, t1, t2, t3, t4, t5 = st.tabs([
+        "قائمة العملاء", "إضافة عميل", "تعديل عميل", "حذف عميل", "تسجيل دفعة وربح", "تقرير الربح من المدفوع للشركاء",
     ])
+
+    with t_list:
+        c_search = st.text_input("بحث في قائمة العملاء (الرمز، الاسم، الجوال، القطاع)", key="cust_list_search")
+        df_c_f = df_c_view
+        if c_search.strip() and not df_c_view.empty:
+            q = c_search.strip()
+            df_c_f = df_c_view[
+                df_c_view["الرمز"].astype(str).str.contains(q, case=False, na=False)
+                | df_c_view["الاسم"].astype(str).str.contains(q, case=False, na=False)
+                | df_c_view["الجوال"].astype(str).str.contains(q, case=False, na=False)
+                | df_c_view["القطاع"].astype(str).str.contains(q, case=False, na=False)
+            ]
+        render_table_ar(df_c_f, "لا يوجد عملاء مسجلون")
 
     with t1:
         with st.form("c_add", clear_on_submit=True):
@@ -1722,7 +1790,8 @@ elif nav == "customers":
             c11, c12 = st.columns([1, 3])
             simah = c11.selectbox("سمة", ["منتظم", "متأخر بسيط", "متعثر"])
             notes = c12.text_input("ملاحظات")
-            if st.form_submit_button("حفظ العميل") and name.strip():
+            if st.form_submit_button("حفظ العميل وتدقيق الحسابات") and name.strip():
+                audit_notes = audit_customer_profile(sal, inst, obl, simah, sector, debt, paid)
                 try:
                     dt_iso = entry_dt.isoformat()
                     conn.execute(
@@ -1737,6 +1806,12 @@ elif nav == "customers":
                             (code.strip(), name.strip(), f"INIT-{code.strip()}", dt_iso, round(float(paid), 2), float(paid), "رصيد مدفوع عند إضافة العميل", user["username"]),
                         )
                     conn.commit()
+                    st.success("تم حفظ العميل بنجاح.")
+                    for an in audit_notes:
+                        if "تحذير" in an or "تنبيه" in an:
+                            st.warning(an)
+                        else:
+                            st.info(an)
                     st.rerun()
                 except sqlite3.IntegrityError as e:
                     conn.rollback()
