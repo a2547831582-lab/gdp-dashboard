@@ -750,17 +750,4 @@ def build_customer_profit_reports(
     df_cust = pd.DataFrame(cust_rows)
     df_partners_summary = pd.DataFrame(list(partner_totals.values())) if partner_totals else pd.DataFrame()
 
-    dist_rows = []
-    for r in cust_rows:
-        for pt in pt_rows:
-            pct = float(pt["share_pct"] or 0.0)
-            share = r.get(f"حصة {pt['name']} ({pct}%)", 0.0)
-            dist_rows.append({
-                "الرمز": r["الرمز"],
-                "العميل": r["العميل"],
-                "تاريخ آخر عملية": r["تاريخ آخر عملية"],
-                "المدفوع": r["المدفوع"],
-                "الربح من المدفوع": r["الربح من المدفوع"],
-                "الشريك": pt["name"],
-                "النسبة %": pct,
-                "حصة الربح": share,
+    dist_rows =
