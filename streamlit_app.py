@@ -45,7 +45,14 @@ OFFICES: dict[str, dict[str, str]] = {
 
 CURRENCY = "ر.س"
 KIND_AR = {"receipt": "سند قبض", "payment": "سند صرف"}
+STATUS_AR = {"Draft": "مسودة", "Posted": "مرحّل", "Cancelled": "ملغي"}
 PAYMENT_TYPE_AR = {"cash": "كاش", "transfer": "تحويل بنكي", "pos": "شبكة", "credit": "آجل"}
+
+CORE_ACCOUNT_CODES = {
+    "1101", "1102", "1103", "1201",
+    "2101", "2102", "2103", "3100", "3200", "4101",
+    "5101", "5102", "5103",
+}
 
 DEFAULT_PARTNERS_SEED = [
     ("متلع سميليل سعود الميزاني المطيري", "", 33.33, 50000.0, 0.0),
@@ -63,6 +70,7 @@ BANKS_SEED = [
 FINANCE_SEED = [
     ("إمكان (Emkan)", "التمويل الشخصي الفوري", 0.45, 0.3333, 4000.0, 7.90, 60, 1.0, 5000.0, 2500000.0),
     ("جيبي للتمويل (Jeby) - كاش", "تمويل كاش فوري", 0.45, 0.3333, 4000.0, 18.00, 36, 1.0, 500.0, 50000.0),
+    ("جيبي للتمويل (Jeby) - شخصي", "تمويل شخصي", 0.45, 0.3333, 4000.0, 14.20, 60, 1.0, 3000.0, 300000.0),
 ]
 
 SERVICES_CATALOG_SEED = [
@@ -70,6 +78,7 @@ SERVICES_CATALOG_SEED = [
     ("إقامة عامل", "جوازات", 650.0, "تجديد أو إصدار إقامة"),
     ("نقل كفالة", "قوى / عمالة", 1200.0, "نقل خدمات منشأة"),
     ("سجل تجاري", "تجارة", 500.0, "إصدار أو تجديد سجل"),
+    ("تعقيب بلدي", "بلديات", 800.0, "متابعة رخص وموافقات"),
 ]
 
 COA_SEED = [
@@ -136,6 +145,25 @@ def verify_pw(pw: str, stored: str) -> bool:
     return hmac.compare_digest(cand, digest)
 
 
+def normalize_sa_phone(phone: str) -> str:
+    digits = re.sub(r"\D+", "", str(phone or ""))
+    if not digits:
+        return ""
+    if digits.startswith("00966"):
+        digits = digits[2:]
+    elif digits.startswith("05") and len(digits) == 10:
+        digits = "966" + digits[1:]
+    elif digits.startswith("5") and len(digits) == 9:
+        digits = "966" + digits
+    return digits
+
+
+def build_whatsapp_url(phone: str, text: str) -> str:
+    clean = normalize_sa_phone(phone)
+    enc = urllib.parse.quote(text, safe="")
+    return f"https://wa.me/{clean}?text={enc}" if clean else f"https://wa.me/?text={enc}"
+
+
 def resolve_office_db_path(office_key: str) -> str:
     cfg = OFFICES.get(office_key, OFFICES["debt"])
     return os.environ.get(cfg["db_env"], cfg["default_db"])
@@ -178,7 +206,10 @@ def sync_partner_capital_journal(conn: sqlite3.Connection, partner_id: int, debi
         if existing:
             conn.execute("UPDATE journal_entries SET debit_code=?, credit_code=?, amount=?, description=?, status='Posted' WHERE id=?", (debit_acc_code, cap_acc, cap, desc, int(existing["id"])))
         else:
-            conn.execute("INSERT INTO journal_entries (jv_no, j_date, debit_code, credit_code, amount, description, source_type, source_partner_id, status, created_by) VALUES (?,?,?,?,?,'partner_capital',?,'Posted',?)", (jv_no, date.today().isoformat(), debit_acc_code, cap_acc, cap, desc, int(partner_id), username))
+            conn.execute(
+                "INSERT INTO journal_entries (jv_no, j_date, debit_code, credit_code, amount, description, source_type, source_partner_id, status, created_by) VALUES (?,?,?,?,?,'partner_capital',?,'Posted',?)",
+                (jv_no, date.today().isoformat(), debit_acc_code, cap_acc, cap, desc, int(partner_id), username),
+            )
 
 
 def init_db(conn: sqlite3.Connection, office_key: str) -> None:
@@ -250,10 +281,26 @@ def init_db(conn: sqlite3.Connection, office_key: str) -> None:
         if col not in inv_cols:
             cur.execute(f"ALTER TABLE sales_invoices ADD COLUMN {col} {ddl}")
 
+    jv_cols = {r["name"] for r in cur.execute("PRAGMA table_info(journal_entries)").fetchall()}
+    for col, ddl in [
+        ("service_name", "TEXT DEFAULT ''"),
+        ("agent_name", "TEXT DEFAULT ''"),
+        ("agent_phone", "TEXT DEFAULT ''"),
+        ("source_invoice_id", "INTEGER"),
+    ]:
+        if col not in jv_cols:
+            cur.execute(f"ALTER TABLE journal_entries ADD COLUMN {col} {ddl}")
+
     if cur.execute("SELECT COUNT(*) FROM org_settings").fetchone()[0] == 0:
-        cur.execute("INSERT INTO org_settings (id, name, cr_number, phone, address, mgmt_report_token, logo_base64) VALUES (1,?,?,?,?,?,'')", (cfg["label"], cfg["cr"], cfg["phone"], cfg["address"], secrets.token_urlsafe(12)))
+        cur.execute(
+            "INSERT INTO org_settings (id, name, cr_number, phone, address, mgmt_report_token, logo_base64) VALUES (1,?,?,?,?,?,'')",
+            (cfg["label"], cfg["cr"], cfg["phone"], cfg["address"], secrets.token_urlsafe(12)),
+        )
     if cur.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
-        cur.executemany("INSERT INTO users (username, password_hash, role, active, must_change_pw) VALUES (?,?,?,1,0)", [("admin", hash_pw("Admin@12345"), "مدير النظام"), ("accountant", hash_pw("Accountant@12345"), "محاسب")])
+        cur.executemany(
+            "INSERT INTO users (username, password_hash, role, active, must_change_pw) VALUES (?,?,?,1,0)",
+            [("admin", hash_pw("Admin@12345"), "مدير النظام"), ("accountant", hash_pw("Accountant@12345"), "محاسب")],
+        )
     existing_codes = {r["code"] for r in cur.execute("SELECT code FROM accounts").fetchall()}
     for code, name, acc_type, bal_type, opening_bal in COA_SEED:
         if code not in existing_codes:
@@ -344,7 +391,7 @@ def apply_style() -> None:
             [data-testid="stSidebar"] {{ background: linear-gradient(180deg, #3B0764 0%, #4C1D95 52%, #5B21B6 100%); border-left: 2px solid #A78BFA; }}
             [data-testid="stSidebar"] * {{ color: #F5F3FF !important; font-weight: 800 !important; }}
             [data-testid="stSidebar"] .stButton > button {{ background: #FFFFFF !important; color: #2E1065 !important; border-radius: 8px !important; font-weight: 900 !important; }}
-            .hdr {{ background: #FFFFFF; color: #2E1065; padding: 12px 18px; border-radius: 12px; border: 1px solid #C4B5FD; border-right: 6px solid #6D28D9; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }}
+            .hdr {{ background: #FFFFFF; color: #2E1065; padding: 12px 18px; border-radius: 12px; border: 1px solid #C4B5FD; border-right: 6px solid #6D28D9; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }}
             .kpi-row {{ display: grid; grid-template-columns: repeat(4, minmax(160px, 1fr)); gap: 12px; margin: 8px 0 14px; }}
             .kpi-card {{ border-radius: 12px; padding: 15px 18px; color: #FFFFFF; }}
             .kpi-teal {{ background: linear-gradient(135deg, #0D9488, #0F766E); }}
@@ -423,7 +470,13 @@ org = conn.execute("SELECT * FROM org_settings WHERE id=1").fetchone()
 
 if st.session_state.user is None:
     st.markdown('<div class="kingdom-banner"></div>', unsafe_allow_html=True)
-    picked = st.radio("اختر المكتب للدخول", ["debt", "services"], index=0 if office_key == "debt" else 1, format_func=lambda k: OFFICES[k]["label"], horizontal=True)
+    picked = st.radio(
+        "اختر المكتب للدخول",
+        ["debt", "services"],
+        index=0 if office_key == "debt" else 1,
+        format_func=lambda k: OFFICES[k]["label"],
+        horizontal=True,
+    )
     if picked != office_key:
         st.session_state.office_key = picked
         st.session_state.nav_key = "dashboard"
@@ -443,24 +496,32 @@ if st.session_state.user is None:
 
 user = st.session_state.user
 NAV = (
-    [("dashboard", "لوحة التحكم"), ("customers", "العملاء"), ("eligibility", "كشف أهلية التمويل"), ("vouchers", "السندات"), ("journals", "القيود اليومية"), ("accounts", "شجرة الحسابات"), ("partners", "الشركاء")]
+    [("dashboard", "لوحة التحكم"), ("customers", "العملاء"), ("vouchers", "السندات"), ("journals", "القيود اليومية"), ("accounts", "شجرة الحسابات"), ("partners", "الشركاء")]
     if has_partners
     else [("dashboard", "لوحة التحكم"), ("invoices", "فاتورة مبيعات"), ("customers", "العملاء"), ("vouchers", "السندات"), ("journals", "القيود اليومية"), ("accounts", "شجرة الحسابات")]
 )
 
 with st.sidebar:
     st.markdown(f"<div style='font-weight:900;padding-bottom:8px;border-bottom:1px solid #A78BFA;'>{html.escape(org['name'])}</div>", unsafe_allow_html=True)
+    target_office = "services" if office_key == "debt" else "debt"
+    if st.button(f"⇄ التبديل إلى: {OFFICES[target_office]['label']}", key="switch_office_sb", use_container_width=True):
+        st.session_state.office_key = target_office
+        st.session_state.nav_key = "dashboard"
+        st.rerun()
     for k, lbl in NAV:
         if st.button(("▸ " if st.session_state.nav_key == k else "") + lbl, key=f"nav_{k}", use_container_width=True):
             st.session_state.nav_key = k
             st.rerun()
-    if st.button("تبديل المكتب / خروج", use_container_width=True):
+    if st.button("تسجيل الخروج", use_container_width=True):
         st.session_state.user = None
         st.rerun()
 
 nav = st.session_state.nav_key
 bals = compute_balances(conn)
-st.markdown(f'<div class="hdr"><strong>{html.escape(dict(NAV)[nav])}</strong><small>{html.escape(org["name"])}</small></div>', unsafe_allow_html=True)
+st.markdown(
+    f'<div class="hdr"><strong>{html.escape(dict(NAV)[nav])}</strong><small>{html.escape(org["name"])} — قاعدة: {html.escape(os.path.basename(resolve_office_db_path(office_key)))}</small></div>',
+    unsafe_allow_html=True,
+)
 
 if nav == "dashboard":
     st.markdown('<div class="kingdom-banner"></div>', unsafe_allow_html=True)
@@ -486,7 +547,10 @@ elif nav == "invoices" and not has_partners:
         cols = st.columns(min(4, len(svc_rows)))
         for idx, sr in enumerate(svc_rows):
             with cols[idx % len(cols)]:
-                st.markdown(f"<div class='svc-card'><b>{html.escape(sr['name'])}</b><br/><small>{html.escape(sr['category'])}</small><br/><span style='color:#0F766E;font-weight:900;'>{float(sr['default_price']):,.2f} {CURRENCY}</span></div>", unsafe_allow_html=True)
+                st.markdown(
+                    f"<div class='svc-card'><b>{html.escape(sr['name'])}</b><br/><small>{html.escape(sr['category'])}</small><br/><span style='color:#0F766E;font-weight:900;'>{float(sr['default_price']):,.2f} {CURRENCY}</span></div>",
+                    unsafe_allow_html=True,
+                )
                 if st.button(f"اختيار: {sr['name']}", key=f"pick_{sr['id']}", use_container_width=True):
                     st.session_state.selected_svc_name = str(sr["name"])
                     st.session_state.selected_svc_price = float(sr["default_price"])
@@ -499,15 +563,15 @@ elif nav == "invoices" and not has_partners:
         with st.form("si_add", clear_on_submit=True):
             a1, a2, a3 = st.columns(3)
             sn = a1.text_input("اسم الخدمة")
-            sc = a2.selectbox("التصنيف", ["أُجور / أذر", "جوازات", "قوى / عمالة", "تجارة", "عام"])
+            sc = a2.selectbox("التصنيف", ["أُجور / أذر", "جوازات", "قوى / عمالة", "تجارة", "بلديات", "عام"])
             sp = a3.number_input("السعر", min_value=0.0, value=0.0, step=50.0)
             if st.form_submit_button("إضافة خدمة") and sn.strip():
                 conn.execute("INSERT OR IGNORE INTO service_items (name,category,default_price,active) VALUES (?,?,?,1)", (sn.strip(), sc, float(sp)))
                 conn.commit()
                 st.rerun()
         if not df_si.empty:
-            sid = st.selectbox("اختر خدمة للتعديل/الحذف", df_si["id"].tolist(), format_func=lambda i: df_si.loc[df_si["id"]==i,"الخدمة"].iloc[0])
-            srow = df_si[df_si["id"]==sid].iloc[0]
+            sid = st.selectbox("اختر خدمة للتعديل/الحذف", df_si["id"].tolist(), format_func=lambda i: df_si.loc[df_si["id"] == i, "الخدمة"].iloc[0])
+            srow = df_si[df_si["id"] == sid].iloc[0]
             with st.form("si_edit"):
                 e1, e2 = st.columns(2)
                 en = e1.text_input("الاسم", value=str(srow["الخدمة"]))
@@ -588,14 +652,58 @@ elif nav == "invoices" and not has_partners:
                     conn.commit()
                     st.rerun()
 
+elif nav == "customers":
+    df_c = pd.read_sql_query("SELECT code AS 'الرمز', name AS 'الاسم', phone AS 'الجوال', sector AS 'القطاع', total_debt AS 'الدين', paid_amount AS 'المدفوع' FROM customers ORDER BY id DESC", conn)
+    render_table(df_c, "لا يوجد عملاء")
+    with st.form("c_add_f", clear_on_submit=True):
+        c1, c2, c3, c4 = st.columns(4)
+        code = c1.text_input("الرمز", value=f"CL-{conn.execute('SELECT COUNT(*) FROM customers').fetchone()[0]+1:03d}")
+        name = c2.text_input("الاسم")
+        phone = c3.text_input("الجوال")
+        sector = c4.selectbox("القطاع", ["حكومي", "خاص", "متقاعد"])
+        if st.form_submit_button("إضافة عميل") and name.strip():
+            conn.execute("INSERT INTO customers (code,name,phone,sector,entry_date) VALUES (?,?,?,?,?)", (code.strip(), name.strip(), phone.strip(), sector, date.today().isoformat()))
+            conn.commit()
+            st.rerun()
+
+elif nav == "vouchers":
+    accs = conn.execute("SELECT code, name FROM accounts ORDER BY code").fetchall()
+    acc_opts = {f"{a['code']} - {a['name']}": a["code"] for a in accs}
+    with st.form("v_add_f", clear_on_submit=True):
+        c1, c2, c3, c4 = st.columns(4)
+        kind = c1.selectbox("النوع", ["receipt", "payment"], format_func=lambda k: KIND_AR[k])
+        v_no = c2.text_input("رقم السند", value=f"V-{conn.execute('SELECT COALESCE(MAX(id),0)+1 FROM vouchers').fetchone()[0]:04d}")
+        party = c3.text_input("الطرف")
+        amt = c4.number_input("المبلغ", min_value=0.0, step=100.0)
+        c5, c6 = st.columns(2)
+        acc_c = acc_opts[c5.selectbox("الحساب", list(acc_opts.keys()))]
+        off_c = acc_opts[c6.selectbox("الحساب المقابل", list(acc_opts.keys()), index=min(8, len(acc_opts) - 1))]
+        if st.form_submit_button("حفظ وترحيل السند") and amt > 0 and party.strip():
+            cur = conn.execute("INSERT INTO vouchers (voucher_no,kind,v_date,party,amount,method,acc_code,offset_code,status,created_by) VALUES (?,?,?,?,?,'نقداً',?,?,'Posted',?)", (v_no.strip(), kind, date.today().isoformat(), party.strip(), float(amt), acc_c, off_c, user["username"]))
+            vid = int(cur.lastrowid)
+            v = conn.execute("SELECT * FROM vouchers WHERE id=?", (vid,)).fetchone()
+            dr, cr = (v["acc_code"], v["offset_code"]) if v["kind"] == "receipt" else (v["offset_code"], v["acc_code"])
+            conn.execute("INSERT INTO journal_entries (jv_no,j_date,debit_code,credit_code,amount,description,source_type,source_voucher_id,status,created_by) VALUES (?,?,?,?,?,'voucher',?,'Posted',?)", (f"قيد-{v['voucher_no']}", v["v_date"], dr, cr, float(v["amount"]), f"سند {v['voucher_no']} — {v['party']}", vid, user["username"]))
+            conn.commit()
+            st.rerun()
+    df_v = pd.read_sql_query("SELECT voucher_no AS 'الرقم', kind AS 'النوع', v_date AS 'التاريخ', party AS 'الطرف', amount AS 'المبلغ', status AS 'الحالة' FROM vouchers ORDER BY id DESC", conn)
+    render_table(df_v, "لا توجد سندات")
+
 elif nav == "journals":
     df_j = pd.read_sql_query("SELECT jv_no AS 'القيد', j_date AS 'التاريخ', debit_code AS 'مدين', credit_code AS 'دائن', amount AS 'المبلغ', service_name AS 'الخدمة', agent_name AS 'المعقب', agent_phone AS 'جوال المعقب', description AS 'البيان' FROM journal_entries WHERE status='Posted' ORDER BY id DESC", conn)
     render_table(df_j, "لا توجد قيود", show_total=True)
+    render_print_button("القيود اليومية", org, df_j, "journals_report")
 
 elif nav == "accounts":
     df_a = pd.read_sql_query("SELECT code AS 'الحساب', name AS 'الاسم', acc_type AS 'النوع', bal_type AS 'الطبيعة' FROM accounts ORDER BY code", conn)
     df_a["الرصيد"] = df_a["الحساب"].map(lambda c: round(bals.get(c, 0.0), 2))
     render_table(df_a, "لا توجد حسابات")
 
-else:
-    st.info("القسم جاهز ضمن نفس قاعدة البيانات الخاصة بالمكتب.")
+elif nav == "partners" and has_partners:
+    df_pt = pd.read_sql_query("SELECT name AS 'الشريك', phone AS 'الجوال', share_pct AS 'النسبة %', capital AS 'رأس المال', withdrawn AS 'المسحوبات' FROM partners ORDER BY id", conn)
+    render_table(df_pt, "لا يوجد شركاء", show_total=True)
+    if not df_pt.empty:
+        base_url = st.text_input("رابط التطبيق الأساسي", value="http://localhost:8501")
+        link = f"{base_url.rstrip('/')}/?report_token={org['mgmt_report_token']}"
+        for _, pt in df_pt.iterrows():
+            st.markdown(f"- **{pt['الشريك']}**: [إرسال واتساب]({build_whatsapp_url(str(pt['الجوال'] or ''), f'مرحباً {pt[\"الشريك\"]}، رابط التقرير: {link}')})")
