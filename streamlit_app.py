@@ -47,7 +47,7 @@ BANKS_SEED = [
     ("البنك السعودي الأول (SAB)", "التمويل الشخصي", 0.45, 0.3333, 5500.0, 4.60, 60, 1.0, 5000.0, 2500000.0),
     ("مصرف الإنماء", "التمويل الشخصي", 0.45, 0.3333, 4500.0, 4.40, 60, 1.0, 5000.0, 2500000.0),
     ("بنك البلاد", "التمويل الشخصي", 0.45, 0.3333, 4500.0, 4.35, 60, 1.0, 5000.0, 1500000.0),
-    ("البنك العربي الوطني", "التمويل الشخصي", 0.45, 0.3333, 5000.0, 4.70, 60, 1.0, 5000.0, 1500000.0),
+    ("البنك العربي الوطني", "التمويل الشخصي", 0.45, 0.3333, 5000.0, 4.70, 60, 1.0, 5000.0, 2500000.0),
     ("بنك الجزيرة", "التمويل الشخصي", 0.45, 0.3333, 4500.0, 4.55, 60, 1.0, 5000.0, 1500000.0),
 ]
 
@@ -85,6 +85,46 @@ CLASSIC_ICONS: dict[str, str] = {
     "partners": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 17l-2.5 2.5a2.12 2.12 0 0 1-3-3L9 13"/><path d="M13 7l2.5-2.5a2.12 2.12 0 0 1 3 3L15 11"/><path d="M8.5 12.5 15.5 5.5"/><path d="m14 14 5 5"/><path d="m5 5 4 4"/></svg>',
     "settings": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
 }
+
+KINGDOM_TOWER_BG_SVG = """<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 650' preserveAspectRatio='xMidYMax slice'>
+  <defs>
+    <linearGradient id='skyG' x1='0' y1='0' x2='0' y2='1'>
+      <stop offset='0%' stop-color='#F5F3FF' stop-opacity='0.95'/>
+      <stop offset='60%' stop-color='#EDE9FE' stop-opacity='0.88'/>
+      <stop offset='100%' stop-color='#DDD6FE' stop-opacity='0.78'/>
+    </linearGradient>
+    <linearGradient id='towerG' x1='0' y1='0' x2='1' y2='0'>
+      <stop offset='0%' stop-color='#5B21B6' stop-opacity='0.20'/>
+      <stop offset='50%' stop-color='#7C3AED' stop-opacity='0.14'/>
+      <stop offset='100%' stop-color='#4C1D95' stop-opacity='0.22'/>
+    </linearGradient>
+  </defs>
+  <rect width='1200' height='650' fill='url(#skyG)'/>
+  <g stroke='#7C3AED' stroke-opacity='0.09' fill='none'>
+    <line x1='0' y1='130' x2='1200' y2='130'/>
+    <line x1='0' y1='260' x2='1200' y2='260'/>
+    <line x1='0' y1='390' x2='1200' y2='390'/>
+    <line x1='0' y1='520' x2='1200' y2='520'/>
+  </g>
+  <g fill='url(#towerG)' stroke='#6D28D9' stroke-opacity='0.18' stroke-width='1.5'>
+    <path d='M520 650 L542 465 L566 285 L586 135 L596 58 L600 32 L604 58 L614 135 L634 285 L658 465 L680 650 Z'/>
+    <path d='M558 295 Q600 228 642 295 Q600 264 558 295 Z' fill='#FAF5FF' fill-opacity='0.78'/>
+    <rect x='576' y='340' width='48' height='12' rx='3' fill='#EDE9FE' fill-opacity='0.55'/>
+    <rect x='566' y='415' width='68' height='14' rx='3' fill='#EDE9FE' fill-opacity='0.55'/>
+    <rect x='552' y='500' width='96' height='16' rx='3' fill='#EDE9FE' fill-opacity='0.55'/>
+  </g>
+  <g fill='#6D28D9' fill-opacity='0.08'>
+    <rect x='110' y='470' width='65' height='180' rx='4'/>
+    <rect x='190' y='420' width='80' height='230' rx='4'/>
+    <rect x='285' y='510' width='70' height='140' rx='4'/>
+    <rect x='845' y='490' width='75' height='160' rx='4'/>
+    <rect x='935' y='435' width='85' height='215' rx='4'/>
+    <rect x='1035' y='505' width='70' height='145' rx='4'/>
+  </g>
+</svg>"""
+KINGDOM_TOWER_BG_URI = "data:image/svg+xml;base64," + base64.b64encode(
+    KINGDOM_TOWER_BG_SVG.encode("utf-8")
+).decode("ascii")
 
 
 def icon_svg(key: str, size: int = 17) -> str:
@@ -986,10 +1026,10 @@ def calc_eligibility(
 
 def apply_style() -> None:
     st.markdown(
-        """
+        f"""
         <style>
             @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800;900&family=IBM+Plex+Sans+Arabic:wght@500;600;700&display=swap');
-            html, body, [class*="css"] {
+            html, body, [class*="css"] {{
                 font-family: 'Cairo', 'IBM Plex Sans Arabic', 'Tahoma', sans-serif;
                 font-weight: 700;
                 direction: rtl;
@@ -997,246 +1037,286 @@ def apply_style() -> None:
                 font-variant-numeric: tabular-nums;
                 -webkit-font-smoothing: antialiased;
                 -moz-osx-font-smoothing: grayscale;
-            }
-            h1, h2, h3, h4, .kpi-val, .hdr h3, .panel-title {
+            }}
+            h1, h2, h3, h4, .kpi-val, .hdr h3, .panel-title {{
                 font-family: 'Cairo', 'IBM Plex Sans Arabic', sans-serif;
                 font-weight: 900;
                 letter-spacing: -0.01em;
-            }
-            .c-ico {
+            }}
+            .c-ico {{
                 display: inline-flex;
                 align-items: center;
                 justify-content: center;
                 vertical-align: middle;
                 flex-shrink: 0;
-            }
-            .c-ico svg {
+            }}
+            .c-ico svg {{
                 width: 100%;
                 height: 100%;
-            }
-            .stApp {
-                background: #ECF2F8;
+            }}
+            .stApp {{
+                background: linear-gradient(180deg, #F5F3FF 0%, #EDE9FE 48%, #E6E0FA 100%);
                 color: #0B1F33;
-            }
-            .block-container {
+            }}
+            .block-container {{
                 padding-top: 1.05rem !important;
                 padding-bottom: 2.0rem !important;
                 max-width: 1440px !important;
-            }
-            .dash-drop {
+            }}
+            .dash-drop {{
                 margin-top: 18px;
-            }
-            header[data-testid="stHeader"] {
-                background: transparent !important;
-                height: 2.0rem !important;
-            }
-            [data-testid="stSidebar"] {
-                background: linear-gradient(180deg, #E8F1FA 0%, #D9E8F7 100%);
-                border-left: 1px solid #B8CFE6;
-            }
-            [data-testid="stSidebar"] * {
-                color: #0F2942 !important;
+            }}
+            .kingdom-stage {{
+                position: relative;
+                background:
+                    linear-gradient(180deg, rgba(245, 243, 255, 0.80) 0%, rgba(237, 233, 254, 0.72) 55%, rgba(255, 255, 255, 0.86) 100%),
+                    url("{KINGDOM_TOWER_BG_URI}") center bottom / cover no-repeat;
+                border: 1.5px solid #C4B5FD;
+                border-radius: 16px;
+                padding: 16px 16px 10px;
+                box-shadow: 0 10px 26px rgba(76, 29, 149, 0.10);
+                margin-bottom: 12px;
+                overflow: hidden;
+            }}
+            .kingdom-stage::after {{
+                content: "برج المملكة • نبض التجارة والتمويل";
+                position: absolute;
+                left: 16px;
+                bottom: 10px;
+                font-size: 11px;
+                font-weight: 900;
+                color: #4C1D95;
+                background: rgba(255, 255, 255, 0.78);
+                border: 1px solid #DDD6FE;
+                padding: 3px 10px;
+                border-radius: 999px;
+                pointer-events: none;
+            }}
+            header[data-testid="stHeader"] {{
+                background: linear-gradient(90deg, #4C1D95 0%, #6D28D9 55%, #5B21B6 100%) !important;
+                height: 2.35rem !important;
+                border-bottom: 2px solid #C4B5FD !important;
+            }}
+            header[data-testid="stHeader"] * {{
+                color: #FFFFFF !important;
+            }}
+            [data-testid="stSidebar"] {{
+                background: linear-gradient(180deg, #3B0764 0%, #4C1D95 52%, #5B21B6 100%);
+                border-left: 2px solid #A78BFA;
+            }}
+            [data-testid="stSidebar"] * {{
+                color: #F5F3FF !important;
                 font-weight: 800 !important;
-            }
-            .sb-brand {
+            }}
+            [data-testid="stSidebar"] .stButton > button {{
+                background: rgba(255, 255, 255, 0.10) !important;
+                color: #FFFFFF !important;
+                border: 1px solid rgba(221, 214, 254, 0.35) !important;
+            }}
+            [data-testid="stSidebar"] .stButton > button:hover {{
+                background: rgba(255, 255, 255, 0.22) !important;
+                border-color: #DDD6FE !important;
+            }}
+            .sb-brand {{
                 display: flex;
                 align-items: center;
                 gap: 8px;
                 padding: 6px 2px 10px;
-                border-bottom: 1.5px solid #B8CFE6;
+                border-bottom: 1.5px solid rgba(221, 214, 254, 0.35);
                 margin-bottom: 10px;
-                color: #0F2942;
+                color: #FFFFFF;
                 font-weight: 900;
                 font-size: 14.5px;
-            }
-            .hdr {
-                background: #FFFFFF;
+            }}
+            .hdr {{
+                background: linear-gradient(90deg, #FFFFFF 0%, #F5F3FF 100%);
                 color: #0B1F33;
                 padding: 13px 18px;
-                border-radius: 10px;
-                border: 1px solid #CBD5E1;
-                border-right: 5px solid #1D4ED8;
-                box-shadow: 0 2px 6px rgba(15, 41, 66, 0.06);
+                border-radius: 12px;
+                border: 1px solid #C4B5FD;
+                border-right: 6px solid #6D28D9;
+                box-shadow: 0 4px 14px rgba(76, 29, 149, 0.09);
                 margin-bottom: 12px;
                 display: flex;
                 justify-content: space-between;
                 align-items: center;
                 gap: 12px;
-            }
-            .hdr-title {
+            }}
+            .hdr-title {{
                 display: flex;
                 align-items: center;
                 gap: 10px;
                 margin: 0;
                 font-size: 21px;
                 font-weight: 900;
-                color: #0F2942;
-            }
-            .kpi-row {
+                color: #2E1065;
+            }}
+            .kpi-row {{
                 display: grid;
                 grid-template-columns: repeat(4, minmax(170px, 1fr));
                 gap: 12px;
                 margin: 8px 0 14px;
-            }
-            .kpi-card {
+            }}
+            .kpi-card {{
                 border-radius: 12px;
                 padding: 16px 18px;
                 color: #FFFFFF;
-                box-shadow: 0 4px 12px rgba(15, 41, 66, 0.14);
+                box-shadow: 0 6px 16px rgba(46, 16, 101, 0.16);
                 display: flex;
                 justify-content: space-between;
                 align-items: center;
                 gap: 10px;
-            }
-            .kpi-teal { background: linear-gradient(135deg, #0D9488 0%, #0F766E 100%); }
-            .kpi-blue { background: linear-gradient(135deg, #0284C7 0%, #0369A1 100%); }
-            .kpi-navy { background: linear-gradient(135deg, #1E3A8A 0%, #172554 100%); }
-            .kpi-indigo { background: linear-gradient(135deg, #4F46E5 0%, #3730A3 100%); }
-            .kpi-label { font-size: 13.5px; opacity: 0.98; font-weight: 800; }
-            .kpi-val { font-size: 22px; font-weight: 900; margin-top: 3px; }
-            .kpi-ico { display: inline-flex; width: 32px; height: 32px; opacity: 0.95; }
-            .panel-card {
-                background: #FFFFFF;
-                border: 1px solid #CBD5E1;
+            }}
+            .kpi-teal {{ background: linear-gradient(135deg, #0D9488 0%, #0F766E 100%); }}
+            .kpi-blue {{ background: linear-gradient(135deg, #0284C7 0%, #0369A1 100%); }}
+            .kpi-navy {{ background: linear-gradient(135deg, #1E3A8A 0%, #172554 100%); }}
+            .kpi-indigo {{ background: linear-gradient(135deg, #6D28D9 0%, #4C1D95 100%); }}
+            .kpi-label {{ font-size: 13.5px; opacity: 0.98; font-weight: 800; }}
+            .kpi-val {{ font-size: 22px; font-weight: 900; margin-top: 3px; }}
+            .kpi-ico {{ display: inline-flex; width: 32px; height: 32px; opacity: 0.95; }}
+            .panel-card {{
+                background: rgba(255, 255, 255, 0.94);
+                border: 1px solid #DDD6FE;
+                border-top: 3px solid #7C3AED;
                 border-radius: 12px;
                 padding: 14px 16px;
-                box-shadow: 0 2px 6px rgba(15, 41, 66, 0.05);
+                box-shadow: 0 4px 12px rgba(76, 29, 149, 0.06);
                 margin-bottom: 12px;
-            }
-            .panel-title {
+            }}
+            .panel-title {{
                 display: flex;
                 align-items: center;
                 gap: 8px;
                 font-family: 'Cairo', sans-serif;
                 font-size: 15.5px;
                 font-weight: 900;
-                color: #0B1F33;
+                color: #2E1065;
                 margin: 0 0 10px 0;
                 padding-bottom: 8px;
-                border-bottom: 1.5px solid #E2E8F0;
-            }
-            .report-sheet {
+                border-bottom: 1.5px solid #EDE9FE;
+            }}
+            .report-sheet {{
                 background: #FFFFFF;
-                border: 1px solid #D5DEE8;
+                border: 1px solid #DDD6FE;
                 border-radius: 12px;
                 padding: 18px 20px;
                 margin: 10px 0 14px;
-                box-shadow: 0 2px 8px rgba(15, 41, 66, 0.05);
+                box-shadow: 0 4px 12px rgba(76, 29, 149, 0.06);
                 overflow-x: auto;
-            }
-            .report-table {
+            }}
+            .report-table {{
                 width: 100%;
                 border-collapse: collapse;
                 font-size: 13.5px;
                 direction: rtl;
-            }
-            .report-table thead th {
-                background: #F4F7FB;
-                color: #0F2942;
+            }}
+            .report-table thead th {{
+                background: #F5F3FF;
+                color: #2E1065;
                 font-weight: 900;
                 padding: 11px 12px;
-                border-bottom: 2px solid #CBD5E1;
+                border-bottom: 2px solid #A78BFA;
                 text-align: right;
                 white-space: nowrap;
-            }
-            .report-table tbody td {
+            }}
+            .report-table tbody td {{
                 padding: 10px 12px;
-                border-bottom: 1px solid #EDF2F7;
+                border-bottom: 1px solid #EDE9FE;
                 color: #1E293B;
                 font-weight: 700;
                 text-align: right;
                 vertical-align: middle;
-            }
-            .report-table tbody tr:hover {
-                background: #F8FAFC;
-            }
-            .report-table tbody tr.total-row td {
-                background: #F1F5F9;
-                color: #0F2942;
+            }}
+            .report-table tbody tr:hover {{
+                background: #FAF5FF;
+            }}
+            .report-table tbody tr.total-row td {{
+                background: #EDE9FE;
+                color: #2E1065;
                 font-weight: 900;
-                border-top: 2px solid #94A3B8;
-                border-bottom: 2px solid #94A3B8;
-            }
-            .box {
+                border-top: 2px solid #7C3AED;
+                border-bottom: 2px solid #7C3AED;
+            }}
+            .box {{
                 background: #FFFFFF;
                 color: #0B1F33;
-                border: 1px solid #CBD5E1;
-                border-top: 4px solid #1D4ED8;
-                border-radius: 10px;
+                border: 1px solid #DDD6FE;
+                border-top: 4px solid #6D28D9;
+                border-radius: 12px;
                 padding: 16px 18px;
                 margin-top: 10px;
-                box-shadow: 0 2px 6px rgba(15, 41, 66, 0.06);
-            }
-            .kpi-grid {
+                box-shadow: 0 4px 12px rgba(76, 29, 149, 0.07);
+            }}
+            .kpi-grid {{
                 display: grid;
                 grid-template-columns: repeat(4, minmax(160px, 1fr));
                 gap: 10px;
                 margin: 10px 0 14px;
-            }
-            .kpi {
-                background: #F8FAFC;
-                border: 1px solid #CBD5E1;
-                border-right: 4px solid #0284C7;
+            }}
+            .kpi {{
+                background: #FAF5FF;
+                border: 1px solid #DDD6FE;
+                border-right: 4px solid #7C3AED;
                 border-radius: 8px;
                 padding: 10px 12px;
-            }
-            .empty-box {
+            }}
+            .empty-box {{
                 background: #FFFFFF;
-                border: 1.5px dashed #94A3B8;
+                border: 1.5px dashed #A78BFA;
                 border-radius: 10px;
                 padding: 18px;
                 text-align: center;
-                color: #475569;
+                color: #4C1D95;
                 font-weight: 800;
-            }
-            [data-testid="stMetric"] {
+            }}
+            [data-testid="stMetric"] {{
                 background: #FFFFFF;
-                border: 1px solid #CBD5E1;
-                border-top: 3px solid #0284C7;
+                border: 1px solid #DDD6FE;
+                border-top: 3px solid #6D28D9;
                 border-radius: 10px;
                 padding: 12px 14px;
-                box-shadow: 0 1px 4px rgba(15, 41, 66, 0.06);
-            }
-            [data-testid="stMetricValue"] {
+                box-shadow: 0 2px 8px rgba(76, 29, 149, 0.06);
+            }}
+            [data-testid="stMetricValue"] {{
                 font-weight: 900 !important;
-                color: #0B1F33 !important;
-            }
-            [data-testid="stForm"] {
+                color: #2E1065 !important;
+            }}
+            [data-testid="stForm"] {{
                 background: #FFFFFF;
-                border: 1px solid #CBD5E1;
-                border-radius: 10px;
+                border: 1px solid #DDD6FE;
+                border-radius: 12px;
                 padding: 16px 18px;
-                box-shadow: 0 1px 4px rgba(15, 41, 66, 0.06);
-            }
-            .stTabs [data-baseweb="tab-list"] {
+                box-shadow: 0 2px 8px rgba(76, 29, 149, 0.06);
+            }}
+            .stTabs [data-baseweb="tab-list"] {{
                 gap: 6px;
                 background: #FFFFFF;
                 padding: 6px;
                 border-radius: 10px;
-                border: 1px solid #CBD5E1;
-            }
-            .stTabs [data-baseweb="tab"] {
+                border: 1px solid #DDD6FE;
+            }}
+            .stTabs [data-baseweb="tab"] {{
                 border-radius: 7px;
                 font-weight: 900;
                 padding: 8px 14px;
                 font-size: 14px;
-            }
-            .stTabs [aria-selected="true"] {
-                background: #1D4ED8 !important;
+            }}
+            .stTabs [aria-selected="true"] {{
+                background: linear-gradient(135deg, #6D28D9 0%, #4C1D95 100%) !important;
                 color: #FFFFFF !important;
-            }
-            .stButton > button, .stDownloadButton > button {
+            }}
+            .stButton > button, .stDownloadButton > button {{
                 border-radius: 8px;
                 font-weight: 900;
                 font-size: 14px;
-            }
-            @media (max-width: 900px) {
-                .kpi-row, .kpi-grid { grid-template-columns: repeat(2, minmax(140px, 1fr)); }
-            }
-            @media print {
-                [data-testid="stSidebar"], .stButton, .stDownloadButton, header, footer { display: none !important; }
-                .stApp { background: #FFFFFF !important; }
-            }
+            }}
+            @media (max-width: 900px) {{
+                .kpi-row, .kpi-grid {{ grid-template-columns: repeat(2, minmax(140px, 1fr)); }}
+            }}
+            @media print {{
+                [data-testid="stSidebar"], .stButton, .stDownloadButton, header, footer {{ display: none !important; }}
+                .stApp {{ background: #FFFFFF !important; }}
+            }}
         </style>
         """,
         unsafe_allow_html=True,
@@ -1309,7 +1389,7 @@ def render_printable_sheet(
             <div class="brand">
                 {logo_img}
                 <div>
-                    <h2 style="margin:0;color:#0F2942;font-size:19px;font-weight:900;">{html.escape(org_row['name'])}</h2>
+                    <h2 style="margin:0;color:#2E1065;font-size:19px;font-weight:900;">{html.escape(org_row['name'])}</h2>
                     <div style="font-size:11.5px;color:#334155;font-weight:800;">
                         سجل تجاري: {html.escape(org_row['cr_number'])} |
                         هاتف: {html.escape(org_row['phone'])} |
@@ -1360,7 +1440,7 @@ def render_printable_sheet(
             }}
             .sheet {{
                 background: #FFFFFF;
-                border: 2px solid #0F2942;
+                border: 2px solid #4C1D95;
                 border-radius: 8px;
                 padding: 18px 20px;
                 width: 100%;
@@ -1378,7 +1458,7 @@ def render_printable_sheet(
             }}
             .brand {{ display: flex; align-items: center; min-width: 0; }}
             .badge {{
-                background: #0F2942;
+                background: #4C1D95;
                 color: #FFFFFF;
                 padding: 7px 14px;
                 border-radius: 6px;
@@ -1400,7 +1480,7 @@ def render_printable_sheet(
                 vertical-align: middle;
                 font-weight: 800;
             }}
-            th {{ background: #F1F5F9; color: #0B1F33; font-weight: 900; }}
+            th {{ background: #F5F3FF; color: #2E1065; font-weight: 900; }}
             tr {{ break-inside: avoid; page-break-inside: avoid; }}
             .sigs {{
                 display: flex;
@@ -1419,7 +1499,7 @@ def render_printable_sheet(
                 font-weight: 900;
             }}
             .pbtn {{
-                background: #0F2942;
+                background: #4C1D95;
                 color: #FFFFFF;
                 border: none;
                 padding: 8px 16px;
@@ -1483,7 +1563,7 @@ def render_print_toolbar(
             <div dir="rtl" style="font-family:'Cairo',sans-serif;">
                 <button
                     onclick="var w=window.open('','_blank');if(w){{w.document.open();w.document.write(decodeURIComponent(escape(atob('{b64_html}'))));w.document.close();w.focus();setTimeout(function(){{w.print();}},350);}}"
-                    style="width:100%;background:#0F2942;color:#FFFFFF;border:none;border-radius:8px;padding:9px 14px;font-weight:900;font-size:14px;cursor:pointer;font-family:inherit;">
+                    style="width:100%;background:linear-gradient(135deg,#6D28D9 0%,#4C1D95 100%);color:#FFFFFF;border:none;border-radius:8px;padding:9px 14px;font-weight:900;font-size:14px;cursor:pointer;font-family:inherit;">
                     🖨️ طباعة الشاشة / التقرير (توقيع المحاسب والمدير)
                 </button>
             </div>
@@ -1613,7 +1693,7 @@ nav = st.session_state.nav_key
 bals = compute_balances(conn)
 hdr_extra_cls = " dash-drop" if nav == "dashboard" else ""
 st.markdown(
-    f'<div class="hdr{hdr_extra_cls}"><h3 class="hdr-title">{icon_svg(nav, 22)}<span>{html.escape(dict(NAV)[nav])}</span></h3><span style="font-size:13px;color:#334155;font-weight:900;">{html.escape(org["name"])}</span></div>',
+    f'<div class="hdr{hdr_extra_cls}"><h3 class="hdr-title">{icon_svg(nav, 22)}<span>{html.escape(dict(NAV)[nav])}</span></h3><span style="font-size:13px;color:#4C1D95;font-weight:900;">{html.escape(org["name"])}</span></div>',
     unsafe_allow_html=True,
 )
 
@@ -1621,6 +1701,8 @@ if nav == "dashboard":
     rev = sum(b for k, b in bals.items() if k.startswith("4"))
     exp = sum(b for k, b in bals.items() if k.startswith("5"))
     assets_tot = sum(b for k, b in bals.items() if k.startswith("1"))
+
+    st.markdown('<div class="kingdom-stage">', unsafe_allow_html=True)
 
     top_f1, top_f2, top_f3 = st.columns([3.2, 1.2, 1.2])
     dash_q = top_f1.text_input("بحث سريع في الحركات والعملاء", placeholder="البحث في الحسابات والعملاء والقيود...", key="dash_search")
@@ -1686,7 +1768,7 @@ if nav == "dashboard":
             p1 = cash_pos / parts_sum * 100.0
             p2 = p1 + bank_pos / parts_sum * 100.0
             p3 = p2 + pos_pos / parts_sum * 100.0
-            grad = f"conic-gradient(#0D9488 0% {p1:.1f}%,#0284C7 {p1:.1f}% {p2:.1f}%,#F59E0B {p2:.1f}% {p3:.1f}%,#6366F1 {p3:.1f}% 100%)"
+            grad = f"conic-gradient(#0D9488 0% {p1:.1f}%,#0284C7 {p1:.1f}% {p2:.1f}%,#7C3AED {p2:.1f}% {p3:.1f}%,#6366F1 {p3:.1f}% 100%)"
         else:
             grad = "conic-gradient(#CBD5E1 0% 100%)"
         donut_html = f"""
@@ -1694,14 +1776,14 @@ if nav == "dashboard":
             <div style="position:relative;width:164px;height:164px;border-radius:50%;background:{grad};display:flex;align-items:center;justify-content:center;flex-shrink:0;">
                 <div style="width:110px;height:110px;border-radius:50%;background:#FFFFFF;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;">
                     <span style="font-size:11px;color:#475569;font-weight:800;">إجمالي الأصول</span>
-                    <strong style="font-size:14.5px;color:#0B1F33;font-weight:900;">{assets_tot:,.0f}</strong>
+                    <strong style="font-size:14.5px;color:#2E1065;font-weight:900;">{assets_tot:,.0f}</strong>
                     <span style="font-size:10.5px;color:#475569;font-weight:800;">{CURRENCY}</span>
                 </div>
             </div>
             <div style="font-size:13.5px;line-height:2.05;color:#0B1F33;font-weight:800;">
                 <div><span style="color:#0D9488;">●</span> الصندوق: <strong>{cash_pos:,.2f}</strong></div>
                 <div><span style="color:#0284C7;">●</span> البنك: <strong>{bank_pos:,.2f}</strong></div>
-                <div><span style="color:#F59E0B;">●</span> الشبكة: <strong>{pos_pos:,.2f}</strong></div>
+                <div><span style="color:#7C3AED;">●</span> الشبكة: <strong>{pos_pos:,.2f}</strong></div>
                 <div><span style="color:#6366F1;">●</span> ذمم العملاء: <strong>{rec_pos:,.2f}</strong></div>
             </div>
         </div>
@@ -1750,6 +1832,8 @@ if nav == "dashboard":
             st.session_state.nav_key = "partners"
             st.rerun()
         st.markdown("</div>", unsafe_allow_html=True)
+
+    st.markdown("</div>", unsafe_allow_html=True)
 
     st.divider()
     st.subheader("تقرير الربح من المدفوع موزع على الشركاء")
