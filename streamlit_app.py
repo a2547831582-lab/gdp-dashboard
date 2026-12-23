@@ -17,11 +17,7 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = os.environ.get("SERVICES_DB_PATH", str(BASE_DIR / "data" / "services_office.db"))
-BACKUP_DIR = Path(os.environ.get("SERVICES_BACKUP_DIR", str(Path(DB_PATH).parent / "backups")))
 CURRENCY = "ر.س"
-
 PAY_METHODS = ["كاش", "آجل", "بنك", "شبكة"]
 METHOD_TO_ACC = {
     "كاش": "1101",
@@ -29,6 +25,39 @@ METHOD_TO_ACC = {
     "شبكة": "1103",
     "آجل": "1201",
 }
+
+
+def resolve_writable_paths() -> tuple[str, Path]:
+    env_db = os.environ.get("SERVICES_DB_PATH")
+    if env_db:
+        p = Path(env_db)
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            bdir = Path(os.environ.get("SERVICES_BACKUP_DIR", str(p.parent / "backups")))
+            bdir.mkdir(parents=True, exist_ok=True)
+            return str(p), bdir
+        except Exception:
+            pass
+
+    base_dir = Path(__file__).resolve().parent
+    candidate_dir = base_dir / "data"
+    try:
+        candidate_dir.mkdir(parents=True, exist_ok=True)
+        test_file = candidate_dir / ".write_test"
+        test_file.write_text("ok", encoding="utf-8")
+        test_file.unlink(missing_ok=True)
+        bdir = candidate_dir / "backups"
+        bdir.mkdir(parents=True, exist_ok=True)
+        return str(candidate_dir / "services_office.db"), bdir
+    except Exception:
+        tmp_dir = Path("/tmp/services_office_data")
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        bdir = tmp_dir / "backups"
+        bdir.mkdir(parents=True, exist_ok=True)
+        return str(tmp_dir / "services_office.db"), bdir
+
+
+DB_PATH, BACKUP_DIR = resolve_writable_paths()
 
 BANNER_SVG = """<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1400 180' preserveAspectRatio='xMidYMax slice'>
   <defs>
@@ -84,10 +113,6 @@ st.markdown(
 def get_conn(db_path: str) -> sqlite3.Connection:
     target = Path(db_path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    legacy = Path("/tmp/sadad_guarantee_zero.db")
-    if not target.exists() and legacy.exists() and legacy.stat().st_size > 0:
-        shutil.copy2(legacy, target)
-
     conn = sqlite3.connect(str(target), timeout=30.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL;")
@@ -201,18 +226,21 @@ def init_db(conn: sqlite3.Connection) -> None:
 
 
 def run_daily_backup(conn: sqlite3.Connection, force: bool = False) -> Path | None:
-    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-    out = BACKUP_DIR / f"نسخة_احتياطية_{date.today().isoformat()}.db"
-    if out.exists() and not force:
-        return out
-    tmp = BACKUP_DIR / f".مؤقت_{os.getpid()}.db"
-    dst = sqlite3.connect(str(tmp))
     try:
-        conn.backup(dst)
-    finally:
-        dst.close()
-    os.replace(tmp, out)
-    return out
+        BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+        out = BACKUP_DIR / f"نسخة_احتياطية_{date.today().isoformat()}.db"
+        if out.exists() and not force:
+            return out
+        tmp = BACKUP_DIR / f".مؤقت_{os.getpid()}.db"
+        dst = sqlite3.connect(str(tmp))
+        try:
+            conn.backup(dst)
+        finally:
+            dst.close()
+        os.replace(tmp, out)
+        return out
+    except Exception:
+        return None
 
 
 def compute_balances(conn: sqlite3.Connection) -> dict[str, float]:
@@ -309,11 +337,16 @@ def render_printable_invoice(inv: sqlite3.Row, cust_name: str, del_name: str) ->
 
 
 def main() -> None:
-    conn = get_conn(DB_PATH)
-    init_db(conn)
-    if not st.session_state.get("backup_done"):
-        run_daily_backup(conn, force=False)
-        st.session_state["backup_done"] = True
+    try:
+        conn = get_conn(DB_PATH)
+        init_db(conn)
+        if not st.session_state.get("backup_done"):
+            run_daily_backup(conn, force=False)
+            st.session_state["backup_done"] = True
+    except Exception as exc:
+        st.error(f"حدث خطأ أثناء تهيئة قاعدة البيانات: {exc}")
+        st.info(f"المسار المستخدم: {DB_PATH}")
+        return
 
     st.markdown(
         """<div class="hero-banner">
@@ -612,4 +645,101 @@ def main() -> None:
                 post_journal(conn, f"قيد-{v_no}", v_date.isoformat(), f"سند {kind}", v_no, dr, cr, amt, f"سند {kind} {v_no} - {party}")
                 conn.commit()
                 st.success("تم ترحيل السند إلى اليومية.")
-                st.rerun
+                st.rerun()
+        vrows = conn.execute("SELECT * FROM vouchers ORDER BY id DESC").fetchall()
+        if vrows:
+            df_v = pd.DataFrame(
+                [
+                    {
+                        "رقم السند": r["voucher_no"],
+                        "النوع": r["kind"],
+                        "التاريخ": r["v_date"],
+                        "الطرف": r["party"],
+                        "المبلغ": r["amount"],
+                        "البيان": r["notes"],
+                        "الحالة": "مرحّل" if r["posted"] else "مسودة",
+                    }
+                    for r in vrows
+                ]
+            )
+            st.dataframe(df_v, use_container_width=True, hide_index=True)
+
+    elif page == "شجرة الحسابات واليومية":
+        st.subheader("شجرة الحسابات")
+        accs = conn.execute("SELECT code, name, acc_type, bal_type, opening_bal FROM accounts ORDER BY code").fetchall()
+        acc_df = pd.DataFrame(
+            [
+                {
+                    "الرمز": r["code"],
+                    "اسم الحساب": r["name"],
+                    "النوع": r["acc_type"],
+                    "طبيعة الرصيد": r["bal_type"],
+                    "الرصيد الافتتاحي": r["opening_bal"],
+                    "الرصيد الحالي": round(bals.get(r["code"], 0.0), 2),
+                }
+                for r in accs
+            ]
+        )
+        st.dataframe(acc_df, use_container_width=True, hide_index=True)
+        st.subheader("قيود اليومية")
+        jvs = conn.execute("SELECT * FROM journal_entries ORDER BY id DESC").fetchall()
+        if jvs:
+            df_j = pd.DataFrame(
+                [
+                    {
+                        "رقم القيد": r["jv_no"],
+                        "التاريخ": r["j_date"],
+                        "المرجع": r["ref_type"],
+                        "رقم المرجع": r["ref_id"],
+                        "مدين": r["debit_code"],
+                        "دائن": r["credit_code"],
+                        "المبلغ": r["amount"],
+                        "البيان": r["description"],
+                    }
+                    for r in jvs
+                ]
+            )
+            st.dataframe(df_j, use_container_width=True, hide_index=True)
+
+    elif page == "التقارير والمبيعات بتاريخ":
+        st.subheader("تقرير المبيعات بتاريخ")
+        d1, d2 = st.columns(2)
+        from_d = d1.date_input("من تاريخ", value=date.today().replace(day=1))
+        to_d = d2.date_input("إلى تاريخ", value=date.today())
+        pay_filter = st.multiselect("طريقة الدفع", PAY_METHODS, default=PAY_METHODS)
+
+        rows = conn.execute(
+            "SELECT * FROM invoices WHERE inv_date BETWEEN ? AND ? ORDER BY inv_date DESC, id DESC",
+            (from_d.isoformat(), to_d.isoformat()),
+        ).fetchall()
+        filtered = [r for r in rows if r["pay_method"] in pay_filter]
+        if filtered:
+            df = format_invoices_df(filtered, cust_map, del_map)
+            m1, m2, m3 = st.columns(3)
+            m1.metric("إجمالي المبيعات الصافية", f"{df['الصافي'].sum():,.2f} {CURRENCY}")
+            m2.metric("إجمالي نسب المبيعات", f"{df['قيمة النسبة'].sum():,.2f} {CURRENCY}")
+            m3.metric("عدد الفواتير", len(df))
+            st.dataframe(df, use_container_width=True, hide_index=True)
+            st.download_button(
+                "تصدير التقرير (ملف عربي)",
+                df.to_csv(index=False).encode("utf-8-sig"),
+                "تقرير_المبيعات.csv",
+                "text/csv",
+            )
+        else:
+            st.info("لا توجد فواتير ضمن النطاق المحدد.")
+
+    elif page == "النسخ الاحتياطي":
+        st.subheader("النسخ الاحتياطي لقاعدة البيانات")
+        st.caption(f"المسار المستخدم: {DB_PATH}")
+        if st.button("أخذ نسخة احتياطية الآن", type="primary"):
+            p = run_daily_backup(conn, force=True)
+            if p:
+                st.success(f"تم الحفظ: {p.name}")
+                st.download_button("تنزيل النسخة", p.read_bytes(), p.name, "application/octet-stream")
+            else:
+                st.error("تعذّر إنشاء النسخة الاحتياطية في المسار الحالي.")
+
+
+if __name__ == "__main__":
+    main()
