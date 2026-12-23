@@ -18,7 +18,7 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-DB_PATH = os.environ.get("WISSAM_DB_PATH", "/tmp/wissam_services_only.db")
+DB_PATH = os.environ.get("WISSAM_DB_PATH", "/tmp/wissam_services_v2.db")
 CURRENCY = "ر.س"
 
 PAY_LABELS = {
@@ -117,7 +117,10 @@ def get_conn(db_path: str) -> sqlite3.Connection:
 
 
 def ensure_columns(conn: sqlite3.Connection, table: str, cols_sql: dict[str, str]) -> None:
-    existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    info = conn.execute(f"PRAGMA table_info({table})").fetchall()
+    if not info:
+        return
+    existing = {r["name"] for r in info}
     for col, typedef in cols_sql.items():
         if col not in existing:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typedef}")
@@ -212,6 +215,9 @@ def init_db(conn: sqlite3.Connection) -> None:
         conn,
         "sales_invoices",
         {
+            "invoice_no": "TEXT DEFAULT ''",
+            "inv_date": "TEXT DEFAULT ''",
+            "customer_name": "TEXT DEFAULT ''",
             "payment_method": "TEXT NOT NULL DEFAULT 'pos'",
             "service_name": "TEXT NOT NULL DEFAULT ''",
             "agent_name": "TEXT DEFAULT 'بدون معقب'",
@@ -539,6 +545,35 @@ if nav == "sales":
         render_table(df_view, "لا توجد فواتير", show_total=True)
         render_print_html("فواتير المبيعات", org["name"], df_view, "wissam_sales")
 
+        if not readonly_mgmt:
+            sel_id = st.selectbox("اختر فاتورة للتعديل أو الحذف", df_inv["id"].tolist(), format_func=lambda i: f"{df_inv.loc[df_inv['id']==i,'invoice_no'].iloc[0]} — {df_inv.loc[df_inv['id']==i,'customer_name'].iloc[0]}")
+            row = df_inv[df_inv["id"] == sel_id].iloc[0]
+            with st.form("sale_edit"):
+                e1, e2, e3, e4 = st.columns(4)
+                e_cust = e1.text_input("العميل", value=str(row["customer_name"]))
+                pm_list = ["pos", "cash", "credit", "transfer"]
+                cur_pm = str(row["payment_method"]) if str(row["payment_method"]) in pm_list else "pos"
+                e_pay = e2.selectbox("الدفع", pm_list, index=pm_list.index(cur_pm), format_func=lambda k: PAY_LABELS[k])
+                e_gross = e3.number_input("الإجمالي", min_value=0.0, value=float(row["gross_amount"]), step=50.0)
+                e_fee = e4.number_input("سعر المعقب", min_value=0.0, value=float(row["agent_fee"]), step=25.0)
+                if st.form_submit_button("حفظ التعديل"):
+                    eff_fee = float(e_fee) if str(row["tracking_mode"]) == "تعقب" else 0.0
+                    net_sales = max(0.0, round(float(e_gross) - eff_fee, 2))
+                    emp_ded = round(net_sales * 0.40, 2)
+                    net_after_emp = round(net_sales - emp_ded, 2)
+                    conn.execute(
+                        "UPDATE sales_invoices SET customer_name=?,payment_method=?,gross_amount=?,agent_fee=?,net_sales=?,emp_deduction=?,net_after_emp=? WHERE id=?",
+                        (e_cust.strip(), e_pay, float(e_gross), eff_fee, net_sales, emp_ded, net_after_emp, int(sel_id)),
+                    )
+                    sync_invoice_entries(conn, int(sel_id), user["username"])
+                    conn.commit()
+                    st.rerun()
+            if st.button("حذف الفاتورة المحددة", type="primary"):
+                conn.execute("DELETE FROM journal_entries WHERE source_type='invoice' AND source_ref_id=?", (int(sel_id),))
+                conn.execute("DELETE FROM sales_invoices WHERE id=?", (int(sel_id),))
+                conn.commit()
+                st.rerun()
+
 elif nav == "cards":
     if cards:
         cols = st.columns(min(4, len(cards)))
@@ -552,10 +587,63 @@ elif nav == "cards":
                     st.rerun()
     df_c = pd.read_sql_query("SELECT id, name AS 'الصنف', category AS 'التصنيف', default_price AS 'السعر', notes AS 'ملاحظات' FROM service_cards ORDER BY id", conn)
     render_table(df_c, "لا توجد أصناف")
+    render_print_html("كرت الأصناف", org["name"], df_c, "wissam_cards")
+    if not readonly_mgmt:
+        with st.form("card_add", clear_on_submit=True):
+            a1, a2, a3 = st.columns(3)
+            n = a1.text_input("اسم الصنف")
+            cat = a2.selectbox("التصنيف", ["أُجور / أذر", "جوازات", "قوى / عمالة", "تجارة", "عام"])
+            pr = a3.number_input("السعر الافتراضي", min_value=0.0, step=50.0)
+            if st.form_submit_button("إضافة كرت صنف") and n.strip():
+                conn.execute("INSERT OR IGNORE INTO service_cards (name,category,default_price) VALUES (?,?,?)", (n.strip(), cat, float(pr)))
+                conn.commit()
+                st.rerun()
+        if not df_c.empty:
+            cid = st.selectbox("تعديل/حذف صنف", df_c["id"].tolist(), format_func=lambda i: df_c.loc[df_c["id"] == i, "الصنف"].iloc[0])
+            cr = df_c[df_c["id"] == cid].iloc[0]
+            with st.form("card_edit"):
+                e1, e2 = st.columns(2)
+                en = e1.text_input("الاسم", value=str(cr["الصنف"]))
+                ep = e2.number_input("السعر", min_value=0.0, value=float(cr["السعر"]), step=50.0)
+                if st.form_submit_button("تعديل الصنف"):
+                    conn.execute("UPDATE service_cards SET name=?, default_price=? WHERE id=?", (en.strip(), float(ep), int(cid)))
+                    conn.commit()
+                    st.rerun()
+            if st.button("حذف الصنف", type="primary"):
+                conn.execute("DELETE FROM service_cards WHERE id=?", (int(cid),))
+                conn.commit()
+                st.rerun()
 
 elif nav == "agents":
     df_ag = pd.read_sql_query("SELECT id, name AS 'المعقب', phone AS 'الجوال', default_fee AS 'السعر الافتراضي', notes AS 'ملاحظات' FROM agents ORDER BY id", conn)
     render_table(df_ag, "لا يوجد معقبون")
+    render_print_html("قائمة المعقبين", org["name"], df_ag, "wissam_agents")
+    if not readonly_mgmt:
+        with st.form("ag_add", clear_on_submit=True):
+            a1, a2, a3 = st.columns(3)
+            n = a1.text_input("اسم المعقب")
+            ph = a2.text_input("الجوال")
+            fee = a3.number_input("السعر الافتراضي", min_value=0.0, step=25.0)
+            if st.form_submit_button("إضافة معقب") and n.strip():
+                conn.execute("INSERT OR IGNORE INTO agents (name,phone,default_fee) VALUES (?,?,?)", (n.strip(), ph.strip(), float(fee)))
+                conn.commit()
+                st.rerun()
+        if not df_ag.empty:
+            aid = st.selectbox("تعديل/حذف معقب", df_ag["id"].tolist(), format_func=lambda i: df_ag.loc[df_ag["id"] == i, "المعقب"].iloc[0])
+            ar = df_ag[df_ag["id"] == aid].iloc[0]
+            with st.form("ag_edit"):
+                e1, e2, e3 = st.columns(3)
+                en = e1.text_input("الاسم", value=str(ar["المعقب"]))
+                eph = e2.text_input("الجوال", value=str(ar["الجوال"]))
+                efee = e3.number_input("السعر", min_value=0.0, value=float(ar["السعر الافتراضي"]), step=25.0)
+                if st.form_submit_button("تعديل المعقب"):
+                    conn.execute("UPDATE agents SET name=?, phone=?, default_fee=? WHERE id=?", (en.strip(), eph.strip(), float(efee), int(aid)))
+                    conn.commit()
+                    st.rerun()
+            if st.button("حذف المعقب", type="primary"):
+                conn.execute("DELETE FROM agents WHERE id=?", (int(aid),))
+                conn.commit()
+                st.rerun()
 
 elif nav == "sales_report":
     f1, f2 = st.columns(2)
