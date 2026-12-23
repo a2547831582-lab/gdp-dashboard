@@ -18,7 +18,7 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-DB_PATH = os.environ.get("WISSAM_DB_PATH", "/tmp/wissam_services_v2.db")
+DB_PATH = os.environ.get("WISSAM_DB_PATH", "/tmp/wissam_services_v3.db")
 CURRENCY = "ر.س"
 
 PAY_LABELS = {
@@ -74,9 +74,7 @@ COA_SEED = [
     ("1103", "الشبكة / نقاط البيع", "أصول", "مدين", 0.0),
     ("1201", "ذمم العملاء", "أصول", "مدين", 0.0),
     ("2102", "مستحقات المعقبين", "خصوم", "دائن", 0.0),
-    ("2103", "مستحقات نسبة الموظف", "خصوم", "دائن", 0.0),
     ("4101", "إيرادات الخدمات", "إيرادات", "دائن", 0.0),
-    ("5101", "مصروفات رواتب وعمولات", "مصروفات", "مدين", 0.0),
     ("5102", "مصروفات تشغيل وإيجار", "مصروفات", "مدين", 0.0),
     ("5103", "خصم / مصروف التعقيب", "مصروفات", "مدين", 0.0),
 ]
@@ -178,11 +176,8 @@ def init_db(conn: sqlite3.Connection) -> None:
             gross_amount REAL NOT NULL DEFAULT 0.0,
             agent_fee REAL NOT NULL DEFAULT 0.0,
             net_sales REAL NOT NULL DEFAULT 0.0,
-            emp_pct REAL NOT NULL DEFAULT 40.0,
-            emp_deduction REAL NOT NULL DEFAULT 0.0,
-            net_after_emp REAL NOT NULL DEFAULT 0.0,
             notes TEXT DEFAULT '',
-            created_by TEXT NOT NULL DEFAULT 'admin'
+            created_by TEXT NOT NULL DEFAULT 'wissam_admin'
         );
         CREATE TABLE IF NOT EXISTS vouchers (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -194,7 +189,7 @@ def init_db(conn: sqlite3.Connection) -> None:
             acc_code TEXT NOT NULL,
             offset_code TEXT NOT NULL,
             description TEXT DEFAULT '',
-            created_by TEXT NOT NULL DEFAULT 'admin'
+            created_by TEXT NOT NULL DEFAULT 'wissam_admin'
         );
         CREATE TABLE IF NOT EXISTS journal_entries (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -206,7 +201,7 @@ def init_db(conn: sqlite3.Connection) -> None:
             description TEXT DEFAULT '',
             source_type TEXT NOT NULL DEFAULT 'manual',
             source_ref_id INTEGER,
-            created_by TEXT NOT NULL DEFAULT 'admin'
+            created_by TEXT NOT NULL DEFAULT 'wissam_admin'
         );
         """
     )
@@ -225,11 +220,8 @@ def init_db(conn: sqlite3.Connection) -> None:
             "gross_amount": "REAL NOT NULL DEFAULT 0.0",
             "agent_fee": "REAL NOT NULL DEFAULT 0.0",
             "net_sales": "REAL NOT NULL DEFAULT 0.0",
-            "emp_pct": "REAL NOT NULL DEFAULT 40.0",
-            "emp_deduction": "REAL NOT NULL DEFAULT 0.0",
-            "net_after_emp": "REAL NOT NULL DEFAULT 0.0",
             "notes": "TEXT DEFAULT ''",
-            "created_by": "TEXT NOT NULL DEFAULT 'admin'",
+            "created_by": "TEXT NOT NULL DEFAULT 'wissam_admin'",
         },
     )
 
@@ -265,7 +257,6 @@ def sync_invoice_entries(conn: sqlite3.Connection, invoice_id: int, username: st
     dr_acc = PAY_DR_ACC.get(str(inv["payment_method"] or "pos"), "1103")
     net_sales = float(inv["net_sales"] or 0.0)
     agent_fee = float(inv["agent_fee"] or 0.0)
-    emp_ded = float(inv["emp_deduction"] or 0.0)
 
     if net_sales > 0:
         conn.execute(
@@ -276,11 +267,6 @@ def sync_invoice_entries(conn: sqlite3.Connection, invoice_id: int, username: st
         conn.execute(
             "INSERT INTO journal_entries (jv_no,j_date,debit_code,credit_code,amount,description,source_type,source_ref_id,created_by) VALUES (?,?,?,?,?,'invoice',?,?)",
             (f"قيد-معقب-{inv['invoice_no']}", inv["inv_date"], "5103", "2102", agent_fee, f"خصم معقب ({inv['agent_name']}) — فاتورة {inv['invoice_no']}", int(invoice_id), username),
-        )
-    if emp_ded > 0:
-        conn.execute(
-            "INSERT INTO journal_entries (jv_no,j_date,debit_code,credit_code,amount,description,source_type,source_ref_id,created_by) VALUES (?,?,?,?,?,'invoice',?,?)",
-            (f"قيد-40%-{inv['invoice_no']}", inv["inv_date"], "5101", "2103", emp_ded, f"خصم نسبة 40% من صافي المبيعات — فاتورة {inv['invoice_no']}", int(invoice_id), username),
         )
 
 
@@ -524,14 +510,12 @@ if nav == "sales":
                 if customer_name.strip() and gross_amt > 0:
                     eff_fee = float(agent_fee) if tracking_mode == "تعقب" else 0.0
                     net_sales = max(0.0, round(float(gross_amt) - eff_fee, 2))
-                    emp_ded = round(net_sales * 0.40, 2)
-                    net_after_emp = round(net_sales - emp_ded, 2)
                     cur = conn.execute(
                         """INSERT INTO sales_invoices
                            (invoice_no,inv_date,customer_name,payment_method,service_name,agent_name,tracking_mode,
-                            gross_amount,agent_fee,net_sales,emp_pct,emp_deduction,net_after_emp,notes,created_by)
-                           VALUES (?,?,?,?,?,?,?,?,?,?,40.0,?,?,?,?)""",
-                        (inv_no.strip(), inv_date.isoformat(), customer_name.strip(), pay_method, service_name, agent_name, tracking_mode, float(gross_amt), eff_fee, net_sales, emp_ded, net_after_emp, notes.strip(), user["username"]),
+                            gross_amount,agent_fee,net_sales,notes,created_by)
+                           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (inv_no.strip(), inv_date.isoformat(), customer_name.strip(), pay_method, service_name, agent_name, tracking_mode, float(gross_amt), eff_fee, net_sales, notes.strip(), user["username"]),
                     )
                     sync_invoice_entries(conn, int(cur.lastrowid), user["username"])
                     conn.commit()
@@ -539,9 +523,9 @@ if nav == "sales":
 
     df_inv = pd.read_sql_query("SELECT * FROM sales_invoices ORDER BY id DESC", conn)
     if not df_inv.empty:
-        df_view = df_inv[["invoice_no", "inv_date", "customer_name", "payment_method", "service_name", "agent_name", "tracking_mode", "gross_amount", "agent_fee", "net_sales", "emp_deduction", "net_after_emp"]].copy()
+        df_view = df_inv[["invoice_no", "inv_date", "customer_name", "payment_method", "service_name", "agent_name", "tracking_mode", "gross_amount", "agent_fee", "net_sales"]].copy()
         df_view["payment_method"] = df_view["payment_method"].map(lambda k: PAY_LABELS.get(k, k))
-        df_view.columns = ["الفاتورة", "التاريخ", "العميل", "الدفع", "الصنف", "المعقب", "التعقب", "الإجمالي", "خصم المعقب", "صافي المبيعات", "خصم 40%", "بعد النسبة"]
+        df_view.columns = ["الفاتورة", "التاريخ", "العميل", "الدفع", "الصنف", "المعقب", "التعقب", "الإجمالي", "خصم المعقب", "صافي المبيعات"]
         render_table(df_view, "لا توجد فواتير", show_total=True)
         render_print_html("فواتير المبيعات", org["name"], df_view, "wissam_sales")
 
@@ -559,11 +543,9 @@ if nav == "sales":
                 if st.form_submit_button("حفظ التعديل"):
                     eff_fee = float(e_fee) if str(row["tracking_mode"]) == "تعقب" else 0.0
                     net_sales = max(0.0, round(float(e_gross) - eff_fee, 2))
-                    emp_ded = round(net_sales * 0.40, 2)
-                    net_after_emp = round(net_sales - emp_ded, 2)
                     conn.execute(
-                        "UPDATE sales_invoices SET customer_name=?,payment_method=?,gross_amount=?,agent_fee=?,net_sales=?,emp_deduction=?,net_after_emp=? WHERE id=?",
-                        (e_cust.strip(), e_pay, float(e_gross), eff_fee, net_sales, emp_ded, net_after_emp, int(sel_id)),
+                        "UPDATE sales_invoices SET customer_name=?,payment_method=?,gross_amount=?,agent_fee=?,net_sales=? WHERE id=?",
+                        (e_cust.strip(), e_pay, float(e_gross), eff_fee, net_sales, int(sel_id)),
                     )
                     sync_invoice_entries(conn, int(sel_id), user["username"])
                     conn.commit()
@@ -653,7 +635,7 @@ elif nav == "sales_report":
         """SELECT invoice_no AS 'الفاتورة', inv_date AS 'التاريخ', customer_name AS 'العميل',
                   payment_method AS 'الدفع', service_name AS 'الصنف', agent_name AS 'المعقب',
                   tracking_mode AS 'التعقب', gross_amount AS 'الإجمالي', agent_fee AS 'خصم المعقب',
-                  net_sales AS 'صافي المبيعات', emp_deduction AS 'خصم 40%', net_after_emp AS 'بعد النسبة'
+                  net_sales AS 'صافي المبيعات'
            FROM sales_invoices WHERE inv_date BETWEEN ? AND ? ORDER BY inv_date DESC, id DESC""",
         conn,
         params=(d1.isoformat(), d2.isoformat()),
@@ -675,7 +657,7 @@ elif nav == "vouchers":
             amt = c4.number_input("المبلغ", min_value=0.0, step=100.0)
             c5, c6 = st.columns(2)
             a_code = acc_opts[c5.selectbox("الحساب", list(acc_opts.keys()))]
-            o_code = acc_opts[c6.selectbox("الحساب المقابل", list(acc_opts.keys()), index=min(6, len(acc_opts) - 1))]
+            o_code = acc_opts[c6.selectbox("الحساب المقابل", list(acc_opts.keys()), index=min(5, len(acc_opts) - 1))]
             if st.form_submit_button("حفظ وترحيل السند") and amt > 0 and party.strip():
                 cur = conn.execute("INSERT INTO vouchers (voucher_no,kind,v_date,party,amount,acc_code,offset_code,created_by) VALUES (?,?,?,?,?,?,?,?)", (v_no.strip(), kind, date.today().isoformat(), party.strip(), float(amt), a_code, o_code, user["username"]))
                 vid = int(cur.lastrowid)
